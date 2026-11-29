@@ -1,0 +1,1 @@
+ALTER TYPE "public"."permission" ADD VALUE 'read_product_bom_follow_up_report' BEFORE 'add_product';
