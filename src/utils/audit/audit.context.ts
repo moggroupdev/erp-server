@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type AuditContext = {
   operationId: string;
+  operationName: string | null;
   ipAddress: string | null;
   userAgent: string | null;
   actorUserId: string | null;
@@ -19,6 +20,7 @@ const auditStorage = new AsyncLocalStorage<AuditContext>();
 export function createAuditContext(partial?: Partial<AuditContext>): AuditContext {
   return {
     operationId: partial?.operationId ?? randomUUID(),
+    operationName: partial?.operationName ?? null,
     ipAddress: partial?.ipAddress ?? null,
     userAgent: partial?.userAgent ?? null,
     actorUserId: partial?.actorUserId ?? null,
@@ -48,4 +50,10 @@ export function setAuditActor(
   store.actorIsAdmin = actor.actorIsAdmin;
   store.actorRoleId = actor.actorRoleId;
   store.actorDepartmentId = actor.actorDepartmentId;
+}
+
+export function setAuditOperationName(operationName: string | null): void {
+  const store = auditStorage.getStore();
+  if (!store) return;
+  store.operationName = operationName;
 }

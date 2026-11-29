@@ -25,6 +25,7 @@ async function applyAuditGucs(query: PoolClient['query']): Promise<void> {
   // Clear when no ALS so a recycled connection cannot leak the previous actor.
   const values: [string, string][] = [
     ['erp.operation_id', ctx?.operationId ?? ''],
+    ['erp.operation_name', ctx?.operationName ?? ''],
     ['erp.ip_address', ctx?.ipAddress ?? ''],
     ['erp.user_agent', ctx?.userAgent ?? ''],
     ['erp.actor_user_id', ctx?.actorUserId ?? ''],

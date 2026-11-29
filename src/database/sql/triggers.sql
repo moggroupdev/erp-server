@@ -929,6 +929,7 @@ DECLARE
   v_actor_role_id uuid;
   v_actor_department_id uuid;
   v_operation_id uuid;
+  v_operation_name text;
   v_ip text;
   v_ua text;
   v_parent_table text;
@@ -1005,6 +1006,7 @@ BEGIN
   EXCEPTION WHEN others THEN
     v_operation_id := NULL;
   END;
+  v_operation_name := audit_guc('erp.operation_name');
   v_ip := audit_guc('erp.ip_address');
   v_ua := audit_guc('erp.user_agent');
 
@@ -1026,6 +1028,7 @@ BEGIN
     actor_role_id,
     actor_department_id,
     operation_id,
+    operation_name,
     ip_address,
     user_agent,
     parent_table_name,
@@ -1045,6 +1048,7 @@ BEGIN
     v_actor_role_id,
     v_actor_department_id,
     v_operation_id,
+    v_operation_name,
     v_ip,
     v_ua,
     v_parent_table,

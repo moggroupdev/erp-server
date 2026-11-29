@@ -694,6 +694,13 @@
       "when": 1795951056739,
       "tag": "0098_soft_namora",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1795958385619,
+      "tag": "0099_cultured_silver_samurai",
+      "breakpoints": true
     }
   ]
 }
