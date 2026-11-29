@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNotNull, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, isNotNull, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
 import {
   BadRequestException,
   ConflictException,
@@ -17,7 +17,7 @@ import { CreateLegacyIssuePermitItemDto } from './dto/create-legacy-issue-permit
 import { UpdateLegacyIssuePermitDto } from './dto/update-legacy-issue-permit.dto';
 import { UpdateLegacyIssuePermitItemDto } from './dto/update-legacy-issue-permit-item.dto';
 import { ReorderLegacyIssuePermitItemsDto } from './dto/reorder-legacy-issue-permit-items.dto';
-import { ListNotedItemsQueryDto } from './dto/list-noted-items-query.dto';
+import { ListLegacyIssuePermitPrintFiltersQueryDto } from './dto/list-print-filters-query.dto';
 
 const SST_SUFFIX_RE = /-\d+$/;
 
@@ -98,29 +98,12 @@ export class LegacyIssuePermitsService {
     });
   }
 
-  public async listNotedItems(query: ListNotedItemsQueryDto) {
-    const dateRange = this.buildInclusiveCalendarDateRange(query.from, query.to);
-    if (dateRange.from && dateRange.to && dateRange.from > dateRange.to) {
-      throw new BadRequestException(
-        translate('The start date must be on or before the end date.', 'يجب أن يكون تاريخ البداية قبل تاريخ النهاية أو مساوياً له.'),
-      );
-    }
-
+  public async listNotedItems(query: ListLegacyIssuePermitPrintFiltersQueryDto) {
     const conditions: SQL[] = [
+      ...this.buildPrintFilterConditions(query),
       isNotNull(legacyIssuePermitItems.notes),
       ne(sql`btrim(${legacyIssuePermitItems.notes})`, ''),
     ];
-
-    if (dateRange.from) conditions.push(gte(legacyIssuePermits.date, dateRange.from));
-    if (dateRange.to) conditions.push(lte(legacyIssuePermits.date, dateRange.to));
-    if (query.permitType) conditions.push(eq(legacyIssuePermits.permitType, query.permitType));
-    if (query.productionSubDepartment) {
-      conditions.push(eq(legacyIssuePermits.productionSubDepartment, query.productionSubDepartment));
-    }
-    if (query.isSst !== undefined) conditions.push(eq(legacyIssuePermits.isSst, query.isSst));
-    if (query.isCancelled !== undefined) conditions.push(eq(legacyIssuePermits.isCancelled, query.isCancelled));
-    if (query.customerId) conditions.push(eq(legacyIssuePermits.customerId, query.customerId));
-    if (query.creatorId) conditions.push(eq(legacyIssuePermits.creatorId, query.creatorId));
 
     const rows = await this.db
       .select({
@@ -162,6 +145,73 @@ export class LegacyIssuePermitsService {
       isSst: row.isSst,
       isCancelled: row.isCancelled,
       permitType: row.permitType,
+    }));
+  }
+
+  public async listWithEmptyItems(query: ListLegacyIssuePermitPrintFiltersQueryDto) {
+    const conditions: SQL[] = [...this.buildPrintFilterConditions(query), isNull(legacyIssuePermitItems.materialCode)];
+
+    const rows = await this.db
+      .select({
+        id: legacyIssuePermits.id,
+        issuePermitNumber: legacyIssuePermits.issuePermitNumber,
+        date: legacyIssuePermits.date,
+        permitType: legacyIssuePermits.permitType,
+        productionSubDepartment: legacyIssuePermits.productionSubDepartment,
+        contractNumber: legacyIssuePermits.contractNumber,
+        maintenanceOrderNumber: legacyIssuePermits.maintenanceOrderNumber,
+        hasMultipleCustomers: legacyIssuePermits.hasMultipleCustomers,
+        customerId: customers.id,
+        customerCode: customers.code,
+        customerName: customers.name,
+        isSst: legacyIssuePermits.isSst,
+        isCancelled: legacyIssuePermits.isCancelled,
+        notes: legacyIssuePermits.notes,
+        emptyItemCount: count(),
+      })
+      .from(legacyIssuePermits)
+      .innerJoin(legacyIssuePermitItems, eq(legacyIssuePermitItems.issuePermitId, legacyIssuePermits.id))
+      .leftJoin(customers, eq(legacyIssuePermits.customerId, customers.id))
+      .where(and(...conditions))
+      .groupBy(
+        legacyIssuePermits.id,
+        legacyIssuePermits.issuePermitNumber,
+        legacyIssuePermits.date,
+        legacyIssuePermits.permitType,
+        legacyIssuePermits.productionSubDepartment,
+        legacyIssuePermits.contractNumber,
+        legacyIssuePermits.maintenanceOrderNumber,
+        legacyIssuePermits.hasMultipleCustomers,
+        legacyIssuePermits.isSst,
+        legacyIssuePermits.isCancelled,
+        legacyIssuePermits.notes,
+        customers.id,
+        customers.code,
+        customers.name,
+      )
+      .orderBy(desc(legacyIssuePermits.date), desc(legacyIssuePermits.issuePermitNumber));
+
+    return rows.map((row) => ({
+      id: row.id,
+      issuePermitNumber: row.issuePermitNumber,
+      date: row.date,
+      permitType: row.permitType,
+      productionSubDepartment: row.productionSubDepartment,
+      contractNumber: row.contractNumber,
+      maintenanceOrderNumber: row.maintenanceOrderNumber,
+      hasMultipleCustomers: row.hasMultipleCustomers,
+      customer:
+        row.customerId == null
+          ? null
+          : {
+              id: row.customerId,
+              code: row.customerCode!,
+              name: row.customerName!,
+            },
+      isSst: row.isSst,
+      isCancelled: row.isCancelled,
+      notes: row.notes,
+      emptyItemCount: Number(row.emptyItemCount),
     }));
   }
 
@@ -640,6 +690,31 @@ export class LegacyIssuePermitsService {
   }
 
   /** Calendar-day bounds so a `to` date includes timestamps later that same day. */
+  private buildPrintFilterConditions(query: ListLegacyIssuePermitPrintFiltersQueryDto): SQL[] {
+    const dateRange = this.buildInclusiveCalendarDateRange(query.from, query.to);
+    if (dateRange.from && dateRange.to && dateRange.from > dateRange.to) {
+      throw new BadRequestException(
+        translate(
+          'The start date must be on or before the end date.',
+          'يجب أن يكون تاريخ البداية قبل تاريخ النهاية أو مساوياً له.',
+        ),
+      );
+    }
+
+    const conditions: SQL[] = [];
+    if (dateRange.from) conditions.push(gte(legacyIssuePermits.date, dateRange.from));
+    if (dateRange.to) conditions.push(lte(legacyIssuePermits.date, dateRange.to));
+    if (query.permitType) conditions.push(eq(legacyIssuePermits.permitType, query.permitType));
+    if (query.productionSubDepartment) {
+      conditions.push(eq(legacyIssuePermits.productionSubDepartment, query.productionSubDepartment));
+    }
+    if (query.isSst !== undefined) conditions.push(eq(legacyIssuePermits.isSst, query.isSst));
+    if (query.isCancelled !== undefined) conditions.push(eq(legacyIssuePermits.isCancelled, query.isCancelled));
+    if (query.customerId) conditions.push(eq(legacyIssuePermits.customerId, query.customerId));
+    if (query.creatorId) conditions.push(eq(legacyIssuePermits.creatorId, query.creatorId));
+    return conditions;
+  }
+
   private buildInclusiveCalendarDateRange(from?: string, to?: string): { from?: Date; to?: Date } {
     const fromDay = from?.slice(0, 10);
     const toDay = to?.slice(0, 10);

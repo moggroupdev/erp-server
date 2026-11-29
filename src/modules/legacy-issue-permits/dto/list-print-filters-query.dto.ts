@@ -15,7 +15,8 @@ function optionalQueryBoolean() {
   });
 }
 
-export class ListNotedItemsQueryDto {
+/** Shared optional filters for legacy issue permit print endpoints. */
+export class ListLegacyIssuePermitPrintFiltersQueryDto {
   @IsDateString()
   @IsOptional()
   @ApiPropertyOptional({ description: 'Inclusive start of permit date range (calendar day).' })

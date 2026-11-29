@@ -12,7 +12,7 @@ import { CreateLegacyIssuePermitItemDto } from './dto/create-legacy-issue-permit
 import { UpdateLegacyIssuePermitDto } from './dto/update-legacy-issue-permit.dto';
 import { UpdateLegacyIssuePermitItemDto } from './dto/update-legacy-issue-permit-item.dto';
 import { ReorderLegacyIssuePermitItemsDto } from './dto/reorder-legacy-issue-permit-items.dto';
-import { ListNotedItemsQueryDto } from './dto/list-noted-items-query.dto';
+import { ListLegacyIssuePermitPrintFiltersQueryDto } from './dto/list-print-filters-query.dto';
 
 @Controller('legacy-issue-permits')
 export class LegacyIssuePermitsController {
@@ -39,8 +39,16 @@ export class LegacyIssuePermitsController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_LEGACY_ISSUE_PERMITS)
   @ApiBearerAuth()
-  listNotedItems(@Query() query: ListNotedItemsQueryDto) {
+  listNotedItems(@Query() query: ListLegacyIssuePermitPrintFiltersQueryDto) {
     return this.legacyIssuePermitsService.listNotedItems(query);
+  }
+
+  @Get('with-empty-items')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_LEGACY_ISSUE_PERMITS)
+  @ApiBearerAuth()
+  listWithEmptyItems(@Query() query: ListLegacyIssuePermitPrintFiltersQueryDto) {
+    return this.legacyIssuePermitsService.listWithEmptyItems(query);
   }
 
   @Get(':id/neighbors')
