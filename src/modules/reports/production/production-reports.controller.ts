@@ -16,20 +16,18 @@ export class ProductionReportsController {
   getBomFollowUp(
     @Query('bomStatus') bomStatus?: string,
     @Query('mainCategoryId') mainCategoryId?: string,
+    @Query('subCategoryId') subCategoryId?: string,
     @Query('keyword') keyword?: string,
     @Query('isStandard') isStandard?: string,
     @Query('emptyOnly') emptyOnly?: string,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
   ) {
     return this.service.getBomFollowUp({
       bomStatus,
       mainCategoryId,
+      subCategoryId,
       keyword,
       isStandard,
       emptyOnly,
-      page,
-      limit,
     });
   }
 }
