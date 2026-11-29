@@ -5,6 +5,7 @@ import {
   MATERIAL_UNIT_VALUES,
   MM_SOURCING_TYPE_VALUES,
   OFFER_STATUS_VALUES,
+  PRODUCT_BOM_STATUS_VALUES,
   PRODUCT_SOURCE_TYPE_VALUES,
   SUPPLIER_CLASSIFICATION_VALUES,
   CUSTOMER_CLASSIFICATION_VALUES,
@@ -66,6 +67,7 @@ export type MaterialUnit = (typeof MATERIAL_UNIT_VALUES)[number];
 export type MaterialType = (typeof MATERIAL_TYPE_VALUES)[number];
 export type MmSourcingType = (typeof MM_SOURCING_TYPE_VALUES)[number];
 export type ProductSourceType = (typeof PRODUCT_SOURCE_TYPE_VALUES)[number];
+export type ProductBomStatus = (typeof PRODUCT_BOM_STATUS_VALUES)[number];
 export type SupplierClassification = (typeof SUPPLIER_CLASSIFICATION_VALUES)[number];
 export type CustomerClassification = (typeof CUSTOMER_CLASSIFICATION_VALUES)[number];
 

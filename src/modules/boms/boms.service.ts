@@ -12,7 +12,13 @@ import {
   products,
   productStandardBoms,
 } from 'src/database/schema';
-import { MATERIAL_TYPES, MM_SOURCING_TYPES, PRODUCT_SOURCE_TYPES, PRODUCTION_SUB_DEPARTMENT_VALUES } from 'src/utils/constants';
+import {
+  MATERIAL_TYPES,
+  MM_SOURCING_TYPES,
+  PRODUCT_BOM_STATUSES,
+  PRODUCT_SOURCE_TYPES,
+  PRODUCTION_SUB_DEPARTMENT_VALUES,
+} from 'src/utils/constants';
 import {
   type MaterialUnit,
   type MmSourcingType,
@@ -27,7 +33,10 @@ import { CreateBomDto } from './dto/create-bom.dto';
 import { CreateBomItemDto } from './dto/create-bom-item.dto';
 import { UpdateBomItemDto } from './dto/update-bom-item.dto';
 import { ReplaceDepartmentBomDto } from './dto/replace-department-bom.dto';
+import { SetBomStatusDto } from './dto/set-bom-status.dto';
 import { omitPricingFactorIfUnauthorized } from 'src/modules/products/product-pricing-factor.helper';
+
+type Tx = Parameters<Parameters<DrizzleDB['transaction']>[0]>[0];
 
 @Injectable()
 export class BomsService {
@@ -86,7 +95,9 @@ export class BomsService {
     }));
 
     return await this.db.transaction(async (tx) => {
-      return await tx.insert(productStandardBoms).values(values).returning();
+      const inserted = await tx.insert(productStandardBoms).values(values).returning();
+      await this.demoteReadyBomStatusIfNeeded(tx, dimensionId);
+      return inserted;
     });
   }
 
@@ -101,6 +112,7 @@ export class BomsService {
         diameter: true,
         height: true,
         isStandard: true,
+        bomStatus: true,
         notes: true,
       },
       with: {
@@ -311,18 +323,21 @@ export class BomsService {
     await this.assertMmSourcingTypeForItems([createBomItemDto]);
     this.assertNoLongerUsedRule([createBomItemDto]);
 
-    const [item] = await this.db
-      .insert(productStandardBoms)
-      .values({
-        ...createBomItemDto,
-        noLongerUsed: createBomItemDto.noLongerUsed ?? false,
-        mmSourcingType: createBomItemDto.mmSourcingType ?? null,
-        productDimensionId: dimensionId,
-        createdBy: user.id,
-      })
-      .returning();
+    return await this.db.transaction(async (tx) => {
+      const [item] = await tx
+        .insert(productStandardBoms)
+        .values({
+          ...createBomItemDto,
+          noLongerUsed: createBomItemDto.noLongerUsed ?? false,
+          mmSourcingType: createBomItemDto.mmSourcingType ?? null,
+          productDimensionId: dimensionId,
+          createdBy: user.id,
+        })
+        .returning();
 
-    return item;
+      await this.demoteReadyBomStatusIfNeeded(tx, dimensionId);
+      return item;
+    });
   }
 
   public async replaceDepartment(
@@ -446,6 +461,10 @@ export class BomsService {
               .returning()
           : [];
 
+      if (toDeleteIds.length > 0 || toUpdate.length > 0 || toInsert.length > 0) {
+        await this.demoteReadyBomStatusIfNeeded(tx, dimensionId);
+      }
+
       const updatedIds = new Set(updatedRows.map((row) => row.id));
       const unchangedRows = existingRows.filter(
         (row) => incomingCodes.has(row.materialCode) && !updatedIds.has(row.id),
@@ -501,31 +520,37 @@ export class BomsService {
       },
     ]);
 
-    const [updatedItem] = await this.db
-      .update(productStandardBoms)
-      .set({
-        ...updateBomItemDto,
-        noLongerUsed: updateBomItemDto.noLongerUsed ?? false,
-        mmSourcingType: updateBomItemDto.mmSourcingType ?? null,
-      })
-      .where(eq(productStandardBoms.id, itemId))
-      .returning();
+    return await this.db.transaction(async (tx) => {
+      const [updatedItem] = await tx
+        .update(productStandardBoms)
+        .set({
+          ...updateBomItemDto,
+          noLongerUsed: updateBomItemDto.noLongerUsed ?? false,
+          mmSourcingType: updateBomItemDto.mmSourcingType ?? null,
+        })
+        .where(eq(productStandardBoms.id, itemId))
+        .returning();
 
-    return updatedItem;
+      await this.demoteReadyBomStatusIfNeeded(tx, existing.productDimensionId);
+      return updatedItem;
+    });
   }
 
   public async deleteItem(itemId: string) {
-    const [deletedItem] = await this.db
-      .delete(productStandardBoms)
-      .where(eq(productStandardBoms.id, itemId))
-      .returning();
+    return await this.db.transaction(async (tx) => {
+      const [deletedItem] = await tx
+        .delete(productStandardBoms)
+        .where(eq(productStandardBoms.id, itemId))
+        .returning();
 
-    if (!deletedItem)
-      throw new NotFoundException(
-        translate(`BOM item with ID ${itemId} does not exist.`, `لا يوجد بند قائمة مواد بالمعرف ${itemId}.`),
-      );
+      if (!deletedItem)
+        throw new NotFoundException(
+          translate(`BOM item with ID ${itemId} does not exist.`, `لا يوجد بند قائمة مواد بالمعرف ${itemId}.`),
+        );
 
-    return deletedItem;
+      await this.demoteReadyBomStatusIfNeeded(tx, deletedItem.productDimensionId);
+      return deletedItem;
+    });
   }
 
   public async deleteAll(dimensionId: string) {
@@ -540,24 +565,59 @@ export class BomsService {
       );
     }
 
-    const deletedItems = await this.db
-      .delete(productStandardBoms)
-      .where(eq(productStandardBoms.productDimensionId, dimensionId))
-      .returning({ id: productStandardBoms.id });
+    return await this.db.transaction(async (tx) => {
+      const deletedItems = await tx
+        .delete(productStandardBoms)
+        .where(eq(productStandardBoms.productDimensionId, dimensionId))
+        .returning({ id: productStandardBoms.id });
 
-    if (deletedItems.length === 0) {
+      if (deletedItems.length === 0) {
+        throw new NotFoundException(
+          translate(`No BOM exists for dimension ${dimensionId}.`, `لا توجد قائمة مواد للمقاس ${dimensionId}.`),
+        );
+      }
+
+      await this.demoteReadyBomStatusIfNeeded(tx, dimensionId);
+      return { deletedCount: deletedItems.length };
+    });
+  }
+
+  public async setStatus(dimensionId: string, setBomStatusDto: SetBomStatusDto) {
+    const [updated] = await this.db
+      .update(productDimensions)
+      .set({ bomStatus: setBomStatusDto.bomStatus })
+      .where(eq(productDimensions.id, dimensionId))
+      .returning({
+        id: productDimensions.id,
+        productCode: productDimensions.productCode,
+        bomStatus: productDimensions.bomStatus,
+      });
+
+    if (!updated) {
       throw new NotFoundException(
-        translate(
-          `No BOM exists for dimension ${dimensionId}.`,
-          `لا توجد قائمة مواد للمقاس ${dimensionId}.`,
-        ),
+        translate(`Product dimension with ID ${dimensionId} does not exist.`, `لا يوجد مقاس منتج بالمعرف ${dimensionId}.`),
       );
     }
 
-    return { deletedCount: deletedItems.length };
+    return updated;
   }
 
   // ============================== PRIVATE METHODS ==============================
+
+  /** When a ready BOM's lines actually change, move status to in_review. */
+  private async demoteReadyBomStatusIfNeeded(db: DrizzleDB | Tx, dimensionId: string) {
+    const dimension = await db.query.productDimensions.findFirst({
+      where: eq(productDimensions.id, dimensionId),
+      columns: { id: true, bomStatus: true },
+    });
+
+    if (!dimension || dimension.bomStatus !== PRODUCT_BOM_STATUSES.READY) return;
+
+    await db
+      .update(productDimensions)
+      .set({ bomStatus: PRODUCT_BOM_STATUSES.IN_REVIEW })
+      .where(eq(productDimensions.id, dimensionId));
+  }
 
   private dimensionDepartmentWhere(dimensionId: string, productionSubDepartment: ProductionSubDepartment): SQL {
     return and(

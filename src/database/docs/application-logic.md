@@ -248,6 +248,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 ### Production
 
 - `product_dimensions.is_standard` — independent boolean flag; any number of dimensions on the same product may be standard (including none). Create and update set the flag on that row only and do not clear siblings
+- `product_dimensions.bom_status` — enum `draft` | `in_review` | `ready` for the dimension's standard BOM readiness (badge only; does not block sales/production use or BOM edits). Default `draft` on create and for existing rows. Free select via `PATCH /boms/:dimensionId/status` (`set_product_bom_status`) in any direction. Editing dimension fields (measurements, notes, `isStandard`) does not change status. When status is `ready` and a BOM write actually inserts/updates/deletes a line (`create`, `append`, `replace-department` with real changes, `updateItem`, `deleteItem`, `deleteAll`), the server sets status to `in_review` in the same transaction (no extra permission). A no-op replace-department does not demote.
 - `product_standard_boms.product_dimension_id` — parent product must have `products.source_type = 'manufactured'`
 - `product_standard_boms.quantity_required` — stored in `unit_of_measurement_selected` (or base unit when null). Must be > 0 when `no_longer_used` is false.
 - `product_standard_boms.legacy_quantity` — stored in the same unit as `quantity_required`. Optional (null or >= 0) on an active line. Required and > 0 when `no_longer_used` is true. Comparison only; costing does not use it.

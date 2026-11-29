@@ -10,6 +10,7 @@ import { CreateBomDto } from './dto/create-bom.dto';
 import { CreateBomItemDto } from './dto/create-bom-item.dto';
 import { UpdateBomItemDto } from './dto/update-bom-item.dto';
 import { ReplaceDepartmentBomDto } from './dto/replace-department-bom.dto';
+import { SetBomStatusDto } from './dto/set-bom-status.dto';
 
 @Controller('boms')
 export class BomsController {
@@ -41,6 +42,17 @@ export class BomsController {
   @ApiBearerAuth()
   get(@Param('dimensionId', ParseUUIDPipe) dimensionId: string, @RequestUser() user: User) {
     return this.bomsService.get(dimensionId, user);
+  }
+
+  @Patch(':dimensionId/status')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.SET_PRODUCT_BOM_STATUS)
+  @ApiBearerAuth()
+  setStatus(
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Body() setBomStatusDto: SetBomStatusDto,
+  ) {
+    return this.bomsService.setStatus(dimensionId, setBomStatusDto);
   }
 
   @Post(':dimensionId/append')
