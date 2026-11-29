@@ -90,13 +90,7 @@ export class ProductionReportsService {
       .groupBy(productCategoryMains.id, productCategoryMains.title)
       .orderBy(asc(productCategoryMains.title));
 
-    const statusOrder = sql`case ${productDimensions.bomStatus}
-      when ${PRODUCT_BOM_STATUSES.DRAFT} then 0
-      when ${PRODUCT_BOM_STATUSES.IN_REVIEW} then 1
-      when ${PRODUCT_BOM_STATUSES.READY} then 2
-      else 3
-    end`;
-
+    // Stable catalog default; the app re-sorts for the selected UI/print sort option.
     const dimensions = await this.db
       .select({
         dimensionId: productDimensions.id,
@@ -121,7 +115,7 @@ export class ProductionReportsService {
       .innerJoin(productCategoryMains, eq(productCategorySubs.mainCategoryId, productCategoryMains.id))
       .leftJoin(lineStats, eq(lineStats.productDimensionId, productDimensions.id))
       .where(and(...baseConditions))
-      .orderBy(statusOrder, asc(products.code), asc(productDimensions.height), asc(productDimensions.id));
+      .orderBy(asc(products.title), asc(productDimensions.height), asc(productDimensions.id));
 
     return {
       overview: {
