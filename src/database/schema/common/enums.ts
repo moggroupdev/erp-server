@@ -10,6 +10,7 @@ import {
   NEGOTIATION_PARTY_VALUES,
   OFFER_STATUS_VALUES,
   PERMISSION_VALUES,
+  PRODUCT_BOM_STATUS_VALUES,
   PRODUCT_SOURCE_TYPE_VALUES,
   SERVICE_CONTRACT_INTERVAL_VALUES,
   SUPPLIER_CLASSIFICATION_VALUES,
@@ -41,6 +42,8 @@ export const materialTypeEnum = pgEnum('material_type', MATERIAL_TYPE_VALUES);
 export const mmSourcingTypeEnum = pgEnum('mm_sourcing_type', MM_SOURCING_TYPE_VALUES);
 
 export const productSourceTypeEnum = pgEnum('product_source_type', PRODUCT_SOURCE_TYPE_VALUES);
+
+export const productBomStatusEnum = pgEnum('product_bom_status', PRODUCT_BOM_STATUS_VALUES);
 
 export const inquiryStatusEnum = pgEnum('inquiry_status', INQUIRY_STATUS_VALUES);
 

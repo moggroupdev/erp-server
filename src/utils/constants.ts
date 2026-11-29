@@ -88,6 +88,7 @@ export const PERMISSION_VALUES = [
   'download_material_purchasing_requisition_follow_up_report',
   'read_material_purchasing_requisition_history_report',
   'read_accounting_supplier_invoices_report',
+  'read_product_bom_follow_up_report',
   'add_product',
   'read_products',
   'update_product',
@@ -99,6 +100,7 @@ export const PERMISSION_VALUES = [
   'add_product_bom',
   'read_product_boms',
   'update_product_bom',
+  'set_product_bom_status',
   'read_inventory_transactions',
   'add_inventory_transaction',
   'read_material_purchase_orders',
@@ -237,6 +239,16 @@ export const PRODUCT_SOURCE_TYPES = Object.fromEntries(
   PRODUCT_SOURCE_TYPE_VALUES.map((sourceType) => [sourceType.toUpperCase(), sourceType]),
 ) as {
   [K in Uppercase<(typeof PRODUCT_SOURCE_TYPE_VALUES)[number]>]: Lowercase<K>;
+};
+
+// ==================== PRODUCT_BOM_STATUSES ====================
+
+export const PRODUCT_BOM_STATUS_VALUES = ['draft', 'in_review', 'ready'] as const;
+
+export const PRODUCT_BOM_STATUSES = Object.fromEntries(
+  PRODUCT_BOM_STATUS_VALUES.map((status) => [status.toUpperCase(), status]),
+) as {
+  [K in Uppercase<(typeof PRODUCT_BOM_STATUS_VALUES)[number]>]: Lowercase<K>;
 };
 
 // ==================== INQUIRY_STATUSES ====================

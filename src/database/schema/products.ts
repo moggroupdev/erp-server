@@ -9,10 +9,12 @@ import {
   nonNegativeNullableQuantityCheck,
   positiveNullableQuantityCheck,
   productSourceTypeEnum,
+  productBomStatusEnum,
   productionSubDepartmentEnum,
   materialUnitEnum,
   mmSourcingTypeEnum,
 } from './common';
+import { PRODUCT_BOM_STATUSES } from 'src/utils/constants';
 import { users } from './users';
 import { productCategorySubs } from './categories';
 import { materials } from './materials';
@@ -61,6 +63,7 @@ export const productDimensions = pgTable(
     diameter: numeric('diameter'),
     height: numeric('height').notNull(),
     isStandard: boolean('is_standard').notNull().default(false),
+    bomStatus: productBomStatusEnum('bom_status').notNull().default(PRODUCT_BOM_STATUSES.DRAFT),
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by')

@@ -6,10 +6,22 @@ import { MaterialsReportsController } from './materials/materials-reports.contro
 import { MaterialsReportsService } from './materials/materials-reports.service';
 import { PurchasingMaterialsReportsController } from './purchasing-materials/purchasing-materials-reports.controller';
 import { PurchasingMaterialsReportsService } from './purchasing-materials/purchasing-materials-reports.service';
+import { ProductionReportsController } from './production/production-reports.controller';
+import { ProductionReportsService } from './production/production-reports.service';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [MaterialsReportsController, PurchasingMaterialsReportsController, AccountingReportsController],
-  providers: [MaterialsReportsService, PurchasingMaterialsReportsService, AccountingReportsService],
+  controllers: [
+    MaterialsReportsController,
+    PurchasingMaterialsReportsController,
+    AccountingReportsController,
+    ProductionReportsController,
+  ],
+  providers: [
+    MaterialsReportsService,
+    PurchasingMaterialsReportsService,
+    AccountingReportsService,
+    ProductionReportsService,
+  ],
 })
 export class ReportsModule {}

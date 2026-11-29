@@ -121,6 +121,8 @@ All sources live on the header — one source event per transaction; items only 
 - `legacy_issue_permit_items.sequence_order` — sequential display order within a permit; assigned from create-payload array order (`index + 1`), `max + 1` when appending an item, or `index + 1` from a full item-id list on reorder
 - `legacy_issue_permit_items` — hard-delete of a line is allowed (including the last remaining item); empty permits are valid
 - `legacy_issue_permit_items.material_code` — optional; empty items are allowed. When set, `unit_of_measurement_selected` and `quantity` are required (create, add, and update)
+- `GET /legacy-issue-permits/items-with-notes` — returns every line whose `notes` is non-null and not blank after trim (including note-only lines with no material); optional filters: permit `date` range (`from`/`to` as inclusive calendar days), `permitType`, `productionSubDepartment`, `isSst`, `isCancelled`, `customerId`, `creatorId`; ordered by permit date desc, permit number desc, then `sequence_order`
+- `GET /legacy-issue-permits/with-empty-items` — returns distinct permits that have at least one line with `material_code IS NULL`, with `emptyItemCount` and optional customer; same optional filters as `items-with-notes`; ordered by permit date desc, permit number desc; permits with zero child rows are not included
 - `legacy_issue_permits.issue_order_number` / `issue_order_date` — optional as a pair; both null or both set (DB check + service)
 - `legacy_issue_permits.permit_type` — required. Field rules by type (DB checks + service):
   - `contract_review`: optional `contract_number`; optional `customer_id` **or** `has_multiple_customers`; no maintenance fields
@@ -246,6 +248,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 ### Production
 
 - `product_dimensions.is_standard` — independent boolean flag; any number of dimensions on the same product may be standard (including none). Create and update set the flag on that row only and do not clear siblings
+- `product_dimensions.bom_status` — enum `draft` | `in_review` | `ready` for the dimension's standard BOM readiness (badge only; does not block sales/production use or BOM edits). Default `draft` on create and for existing rows. Free select via `PATCH /boms/:dimensionId/status` (`set_product_bom_status`) in any direction. Editing dimension fields (measurements, notes, `isStandard`) does not change status. When status is `ready` and a BOM write actually inserts/updates/deletes a line (`create`, `append`, `replace-department` with real changes, `updateItem`, `deleteItem`, `deleteAll`), the server sets status to `in_review` in the same transaction (no extra permission). A no-op replace-department does not demote.
 - `product_standard_boms.product_dimension_id` — parent product must have `products.source_type = 'manufactured'`
 - `product_standard_boms.quantity_required` — stored in `unit_of_measurement_selected` (or base unit when null). Must be > 0 when `no_longer_used` is false.
 - `product_standard_boms.legacy_quantity` — stored in the same unit as `quantity_required`. Optional (null or >= 0) on an active line. Required and > 0 when `no_longer_used` is true. Comparison only; costing does not use it.

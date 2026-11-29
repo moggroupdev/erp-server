@@ -680,6 +680,13 @@
       "when": 1795603859891,
       "tag": "0096_fluffy_shotgun",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1795936719889,
+      "tag": "0097_good_wolfpack",
+      "breakpoints": true
     }
   ]
 }
