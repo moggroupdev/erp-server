@@ -356,7 +356,7 @@ Egyptian Tax Authority notices for the advance-payment system (نظام الدف
 
 - `valid_from` / `valid_to` are calendar dates (inclusive). DB enforces `valid_from <= valid_to`.
 - Overlapping validity ranges for the same supplier are rejected in the service (409). Status (active / upcoming / expired) is derived in the UI from today's date — no status column.
-- Optional attachment: `filename` and `original_filename` are a null pair (`sapc_filename_pair`). Create/update may omit the file; update without a new file keeps the existing attachment.
+- Optional attachment: `filename` and `original_filename` are a null pair (`sapc_filename_pair`). Create/update may omit the file; update without a new file keeps the existing attachment. Update may clear the attachment via `removeFile=true` (multipart), or replace it with a new upload. Multer original names are re-decoded from Latin-1 when needed so Arabic filenames store correctly.
 - Blacklisted suppliers: certificate writes rejected (same as addresses / contacts).
 
 ---

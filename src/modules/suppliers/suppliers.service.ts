@@ -24,8 +24,9 @@ import { translate } from 'src/utils/i18n/translate';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
 import { UploaderService } from 'src/utils/services/uploader.service';
 import {
+  buildCertificateContentDisposition,
+  decodeMulterOriginalName,
   resolveCertificateContentType,
-  sanitizeCertificateDownloadName,
   SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE_SUBDIRECTORY,
 } from 'src/utils/helpers/supplier-advance-payment-certificate-file';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
@@ -288,10 +289,14 @@ export class SuppliersService {
 
   public async listAdvancePaymentCertificates(supplierId: string) {
     await this.assertSupplierExists(supplierId);
-    return await this.db.query.supplierAdvancePaymentCertificates.findMany({
+    const rows = await this.db.query.supplierAdvancePaymentCertificates.findMany({
       where: eq(supplierAdvancePaymentCertificates.supplierId, supplierId),
       orderBy: desc(supplierAdvancePaymentCertificates.validFrom),
     });
+    return rows.map((row) => ({
+      ...row,
+      originalFilename: row.originalFilename ? decodeMulterOriginalName(row.originalFilename) : row.originalFilename,
+    }));
   }
 
   public async addAdvancePaymentCertificate(
@@ -314,7 +319,7 @@ export class SuppliersService {
       filename = this.uploaderService.saveFile(file, SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE_SUBDIRECTORY);
       if (!filename)
         throw new BadRequestException(translate('Failed to save the file.', 'فشل حفظ الملف.'));
-      originalFilename = file.originalname;
+      originalFilename = decodeMulterOriginalName(file.originalname);
     }
 
     try {
@@ -363,6 +368,7 @@ export class SuppliersService {
     const noticeDate =
       dto.noticeDate !== undefined ? this.normalizeOptionalDateOnly(dto.noticeDate) : existing.noticeDate;
 
+    const shouldRemoveFile = !!dto.removeFile && !file;
     let newFilename: string | null = null;
     let newOriginalFilename: string | null = null;
 
@@ -370,7 +376,7 @@ export class SuppliersService {
       newFilename = this.uploaderService.saveFile(file, SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE_SUBDIRECTORY);
       if (!newFilename)
         throw new BadRequestException(translate('Failed to save the file.', 'فشل حفظ الملف.'));
-      newOriginalFilename = file.originalname;
+      newOriginalFilename = decodeMulterOriginalName(file.originalname);
     }
 
     try {
@@ -391,7 +397,9 @@ export class SuppliersService {
             ...(dto.notes !== undefined ? { notes: dto.notes ?? null } : {}),
             ...(file
               ? { filename: newFilename, originalFilename: newOriginalFilename }
-              : {}),
+              : shouldRemoveFile
+                ? { filename: null, originalFilename: null }
+                : {}),
           })
           .where(eq(supplierAdvancePaymentCertificates.id, certificateId))
           .returning();
@@ -399,7 +407,7 @@ export class SuppliersService {
         return row;
       });
 
-      if (file && existing.filename)
+      if ((file || shouldRemoveFile) && existing.filename)
         this.uploaderService.deleteFile(existing.filename, SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE_SUBDIRECTORY);
 
       return updated;
@@ -428,10 +436,9 @@ export class SuppliersService {
       );
 
     const stream = createReadStream(filepath);
-    const downloadName = sanitizeCertificateDownloadName(certificate.originalFilename);
     return new StreamableFile(stream, {
       type: resolveCertificateContentType(certificate.filename),
-      disposition: `inline; filename="${downloadName}"`,
+      disposition: buildCertificateContentDisposition(certificate.originalFilename, certificate.filename),
     });
   }
 

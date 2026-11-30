@@ -196,6 +196,7 @@ export class SuppliersController {
         issuedNumber: { type: 'string' },
         noticeDate: { type: 'string', format: 'date' },
         notes: { type: 'string' },
+        removeFile: { type: 'boolean' },
       },
     },
   })
