@@ -263,7 +263,7 @@ export class SuppliersService {
       throw new NotFoundException(
         translate(
           `Contact person with ID ${contactPersonId} does not exist for supplier ${supplierId}.`,
-          `لا يوجد شخص اتصال بالمعرف ${contactPersonId} للمورد ${supplierId}.`,
+          `لا توجد جهة اتصال بالمعرف ${contactPersonId} للمورد ${supplierId}.`,
         ),
       );
 

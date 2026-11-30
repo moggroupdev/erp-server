@@ -200,7 +200,7 @@ export class CustomersService {
       throw new NotFoundException(
         translate(
           `Contact person with ID ${contactPersonId} does not exist for customer ${customerId}.`,
-          `لا يوجد شخص اتصال بالمعرف ${contactPersonId} للعميل ${customerId}.`,
+          `لا توجد جهة اتصال بالمعرف ${contactPersonId} للعميل ${customerId}.`,
         ),
       );
 
