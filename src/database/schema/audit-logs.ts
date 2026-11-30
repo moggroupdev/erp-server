@@ -28,6 +28,7 @@ export const auditLogs = pgTable(
     actorDepartmentId: uuid('actor_department_id'), // @HISTORICAL_SNAPSHOT - users.department_id at change time
     // Request / grouping — filled when app writes
     operationId: uuid('operation_id'), // Same uuid for every row written in one business transaction
+    operationName: text('operation_name'), // HTTP method + route pattern for the request when available
     ipAddress: varchar('ip_address', { length: 45 }),
     userAgent: text('user_agent'),
     // Aggregate linkage — @HISTORICAL_SNAPSHOT of ownership at change time (both null or both set)
@@ -44,6 +45,7 @@ export const auditLogs = pgTable(
     index('al_parent_created_idx').on(table.parentTableName, table.parentRecordId, table.createdAt),
     index('al_root_created_idx').on(table.rootTableName, table.rootRecordId, table.createdAt),
     index('al_operation_id_idx').on(table.operationId),
+    index('al_operation_name_idx').on(table.operationName),
     check(
       'al_action_snapshots',
       sql`(

@@ -51,6 +51,7 @@ sequenceDiagram
 | Field | Set by | Purpose |
 | ----- | ------ | ------- |
 | `operationId` | Middleware (new UUID per HTTP request) | Groups every row written during one API call |
+| `operationName` | Interceptor (after routing) | Technical request label (`METHOD` + matched route path) for the audit operation |
 | `ipAddress` | Middleware | Client IP (`x-forwarded-for` or socket) |
 | `userAgent` | Middleware | Browser/client string |
 | `actorUserId` … `actorDepartmentId` | Interceptor (after auth guards) | Point-in-time actor snapshots |
@@ -58,7 +59,7 @@ sequenceDiagram
 
 **Middleware** — [`audit-context.middleware.ts`](../../utils/middlewares/audit-context.middleware.ts) runs on every route (with locale/logger). It creates the store and fills request metadata.
 
-**Interceptor** — [`audit-context.interceptor.ts`](../../utils/interceptors/audit-context.interceptor.ts) is registered globally in [`app.module.ts`](../../app.module.ts). It runs **after** guards, reads `request[REQUEST_USER_KEY]`, and mutates the existing ALS object via `setAuditActor()`. The store is mutable so RxJS observables do not need to re-enter ALS.
+**Interceptor** — [`audit-context.interceptor.ts`](../../utils/interceptors/audit-context.interceptor.ts) is registered globally in [`app.module.ts`](../../app.module.ts). It runs **after** guards, reads `request[REQUEST_USER_KEY]`, derives `operationName` from the matched Nest route, and mutates the existing ALS object via `setAuditActor()` and `setAuditOperationName()`. The store is mutable so RxJS observables do not need to re-enter ALS.
 
 Unauthenticated routes and background scripts leave actor fields null unless set explicitly.
 
@@ -80,6 +81,7 @@ We use custom keys prefixed with **`erp.`** so they never clash with built-in se
 | GUC key | Maps to `audit_logs` column |
 | ------- | --------------------------- |
 | `erp.operation_id` | `operation_id` |
+| `erp.operation_name` | `operation_name` |
 | `erp.ip_address` | `ip_address` |
 | `erp.user_agent` | `user_agent` |
 | `erp.actor_user_id` | `actor_user_id` |
@@ -151,6 +153,7 @@ Drizzle: [`audit-logs.ts`](../schema/audit-logs.ts).
 | `changed_columns` | Text array; required non-empty on update (CHECK) |
 | `actor_*` | Historical snapshots; nullable for scripts |
 | `operation_id` | Same UUID for all rows in one HTTP request |
+| `operation_name` | HTTP method + matched route path when the write came through Nest |
 | `ip_address` / `user_agent` | Request metadata when available |
 | `parent_*` / `root_*` | Document hierarchy at change time; both columns null or both set |
 

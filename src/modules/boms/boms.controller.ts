@@ -6,6 +6,7 @@ import { AllowedPermission } from 'src/modules/auth/decorators/allowed-permissio
 import { RequestUser } from 'src/modules/auth/decorators/request-user.decorator';
 import { PERMISSIONS } from 'src/utils/constants';
 import { BomsService } from './boms.service';
+import { CopyBomDto } from './dto/copy-bom.dto';
 import { CreateBomDto } from './dto/create-bom.dto';
 import { CreateBomItemDto } from './dto/create-bom-item.dto';
 import { UpdateBomItemDto } from './dto/update-bom-item.dto';
@@ -42,6 +43,18 @@ export class BomsController {
   @ApiBearerAuth()
   get(@Param('dimensionId', ParseUUIDPipe) dimensionId: string, @RequestUser() user: User) {
     return this.bomsService.get(dimensionId, user);
+  }
+
+  @Post(':dimensionId/copy-from')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.ADD_PRODUCT_BOM)
+  @ApiBearerAuth()
+  copyFrom(
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Body() copyBomDto: CopyBomDto,
+    @RequestUser() user: User,
+  ) {
+    return this.bomsService.copyFrom(dimensionId, copyBomDto, user);
   }
 
   @Patch(':dimensionId/status')

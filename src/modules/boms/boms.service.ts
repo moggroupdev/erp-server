@@ -31,6 +31,7 @@ import { materialUnitConversionsExtra } from 'src/utils/extras/material-unit-con
 import { convertUnitPrice } from 'src/utils/helpers/unit-conversion';
 import { CreateBomDto } from './dto/create-bom.dto';
 import { CreateBomItemDto } from './dto/create-bom-item.dto';
+import { CopyBomDto } from './dto/copy-bom.dto';
 import { UpdateBomItemDto } from './dto/update-bom-item.dto';
 import { ReplaceDepartmentBomDto } from './dto/replace-department-bom.dto';
 import { SetBomStatusDto } from './dto/set-bom-status.dto';
@@ -238,6 +239,76 @@ export class BomsService {
         };
       }),
     };
+  }
+
+  public async copyFrom(dimensionId: string, copyBomDto: CopyBomDto, user: User) {
+    const { sourceDimensionId } = copyBomDto;
+
+    if (sourceDimensionId === dimensionId) {
+      throw new BadRequestException(
+        translate(
+          'The source dimension must be different from the target dimension.',
+          'يجب أن يكون المقاس المصدر مختلفاً عن المقاس الهدف.',
+        ),
+      );
+    }
+
+    await this.assertIsManufacturedProduct(dimensionId);
+    await this.assertIsManufacturedProduct(sourceDimensionId);
+
+    return await this.db.transaction(async (tx) => {
+      const existingTargetItem = await tx.query.productStandardBoms.findFirst({
+        where: eq(productStandardBoms.productDimensionId, dimensionId),
+        columns: { id: true },
+      });
+
+      if (existingTargetItem) {
+        throw new ConflictException(
+          translate(
+            `A BOM already exists for dimension ${dimensionId}.`,
+            `توجد بالفعل قائمة مواد للمقاس ${dimensionId}.`,
+          ),
+        );
+      }
+
+      const sourceItems = await tx.query.productStandardBoms.findMany({
+        where: and(eq(productStandardBoms.productDimensionId, sourceDimensionId), eq(productStandardBoms.noLongerUsed, false)),
+        columns: {
+          materialCode: true,
+          quantityRequired: true,
+          unitOfMeasurementSelected: true,
+          productionSubDepartment: true,
+          mmSourcingType: true,
+        },
+        orderBy: [asc(productStandardBoms.productionSubDepartment), asc(productStandardBoms.materialCode)],
+      });
+
+      if (sourceItems.length === 0) {
+        throw new ConflictException(
+          translate(
+            `The source dimension ${sourceDimensionId} has no active BOM items to copy.`,
+            `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد فعالة لنسخها.`,
+          ),
+        );
+      }
+
+      await this.assertMmSourcingTypeForItems(sourceItems);
+
+      const inserted = await tx
+        .insert(productStandardBoms)
+        .values(
+          sourceItems.map((item) => ({
+            ...item,
+            createdBy: user.id,
+            productDimensionId: dimensionId,
+          })),
+        )
+        .returning();
+
+      await this.demoteReadyBomStatusIfNeeded(tx, dimensionId);
+
+      return inserted;
+    });
   }
 
   public async listByMaterial(materialCode: string) {
