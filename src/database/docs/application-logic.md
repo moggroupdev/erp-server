@@ -90,7 +90,7 @@ Skip when DB already enforces (checks, partial unique indexes, deferred triggers
 
 - List excludes blacklisted rows unless `blacklisted=true` (exact value). Pickers and the suppliers print list stay on the active set.
 - `GET /customers/:id` and `GET /suppliers/:id` still return a blacklisted record.
-- While blacklisted: reject header update, address writes (add / set default), and contact-person writes (add / set primary). Reads stay allowed.
+- While blacklisted: reject header update, address writes (add / set default), contact-person writes (add / set primary), and advance-payment certificate writes (add / update / delete). Reads stay allowed.
 - Existing contracts, orders, and invoices stay as they are. Creating a new document with an already-known id is not extra-blocked.
 - `PUT /customers/:id/blacklist` and `DELETE /customers/:id/blacklist` (same for suppliers). Permission: `update_customer` / `update_supplier`.
 
@@ -349,6 +349,15 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 ### Contact persons
 
 - At most one primary contact per customer (`customer_contact_persons_one_primary`) and per supplier (`supplier_contact_persons_one_primary`); setting a new primary clears the previous one in `addContactPerson` and `setPrimaryContactPerson`
+
+### Supplier advance payment certificates
+
+Egyptian Tax Authority notices for the advance-payment system (نظام الدفعات المقدمة). Stored under the supplier; optional scan/PDF under `uploads/supplier-advance-payment-certificates/`.
+
+- `valid_from` / `valid_to` are calendar dates (inclusive). DB enforces `valid_from <= valid_to`.
+- Overlapping validity ranges for the same supplier are rejected in the service (409). Status (active / upcoming / expired) is derived in the UI from today's date — no status column.
+- Optional attachment: `filename` and `original_filename` are a null pair (`sapc_filename_pair`). Create/update may omit the file; update without a new file keeps the existing attachment.
+- Blacklisted suppliers: certificate writes rejected (same as addresses / contacts).
 
 ---
 

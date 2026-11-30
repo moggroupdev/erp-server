@@ -581,6 +581,11 @@ BEGIN
       parent_record_id := p_row->>'supplier_id';
       root_table_name := 'suppliers';
       root_record_id := parent_record_id;
+    WHEN 'supplier_advance_payment_certificates' THEN
+      parent_table_name := 'suppliers';
+      parent_record_id := p_row->>'supplier_id';
+      root_table_name := 'suppliers';
+      root_record_id := parent_record_id;
     WHEN 'product_dimensions' THEN
       parent_table_name := 'products';
       parent_record_id := p_row->>'product_code';
