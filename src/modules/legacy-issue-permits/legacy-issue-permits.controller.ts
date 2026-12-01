@@ -75,6 +75,22 @@ export class LegacyIssuePermitsController {
     return this.legacyIssuePermitsService.updateHeader(id, updateDto);
   }
 
+  @Post(':id/cancel')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.CANCEL_LEGACY_ISSUE_PERMIT)
+  @ApiBearerAuth()
+  cancel(@Param('id', ParseUUIDPipe) id: string) {
+    return this.legacyIssuePermitsService.cancel(id);
+  }
+
+  @Post(':id/restore')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.RESTORE_LEGACY_ISSUE_PERMIT)
+  @ApiBearerAuth()
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.legacyIssuePermitsService.restore(id);
+  }
+
   @Post(':id/items')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.UPDATE_LEGACY_ISSUE_PERMIT)

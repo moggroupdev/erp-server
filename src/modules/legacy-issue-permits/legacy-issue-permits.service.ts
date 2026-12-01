@@ -278,6 +278,58 @@ export class LegacyIssuePermitsService {
     return transaction;
   }
 
+  public async cancel(id: string) {
+    const existing = await this.db.query.legacyIssuePermits.findFirst({
+      where: eq(legacyIssuePermits.id, id),
+      columns: { id: true, isCancelled: true },
+    });
+
+    if (!existing)
+      throw new NotFoundException(
+        translate(`Legacy issue permit with ID ${id} does not exist.`, `لا يوجد إذن صرف مرحلي بالمعرف ${id}.`),
+      );
+
+    if (existing.isCancelled) {
+      throw new ConflictException(
+        translate('This issue permit is already cancelled.', 'إذن الصرف ملغي بالفعل.'),
+      );
+    }
+
+    const [updated] = await this.db
+      .update(legacyIssuePermits)
+      .set({ isCancelled: true })
+      .where(eq(legacyIssuePermits.id, id))
+      .returning();
+
+    return updated;
+  }
+
+  public async restore(id: string) {
+    const existing = await this.db.query.legacyIssuePermits.findFirst({
+      where: eq(legacyIssuePermits.id, id),
+      columns: { id: true, isCancelled: true },
+    });
+
+    if (!existing)
+      throw new NotFoundException(
+        translate(`Legacy issue permit with ID ${id} does not exist.`, `لا يوجد إذن صرف مرحلي بالمعرف ${id}.`),
+      );
+
+    if (!existing.isCancelled) {
+      throw new ConflictException(
+        translate('This issue permit is not cancelled.', 'إذن الصرف ليس ملغى.'),
+      );
+    }
+
+    const [updated] = await this.db
+      .update(legacyIssuePermits)
+      .set({ isCancelled: false })
+      .where(eq(legacyIssuePermits.id, id))
+      .returning();
+
+    return updated;
+  }
+
   public async updateHeader(id: string, updateDto: UpdateLegacyIssuePermitDto) {
     const existing = await this.db.query.legacyIssuePermits.findFirst({
       where: eq(legacyIssuePermits.id, id),

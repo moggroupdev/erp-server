@@ -127,6 +127,8 @@ export const PERMISSION_VALUES = [
   'add_legacy_issue_permit',
   'read_legacy_issue_permits',
   'update_legacy_issue_permit',
+  'cancel_legacy_issue_permit',
+  'restore_legacy_issue_permit',
   'add_legacy_receipt_permit',
   'read_audit_logs',
   'show_analytics',

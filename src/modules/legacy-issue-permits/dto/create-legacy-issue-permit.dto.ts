@@ -94,11 +94,6 @@ export class CreateLegacyIssuePermitDto {
   @ApiPropertyOptional()
   isSst: boolean;
 
-  @IsBoolean()
-  @IsOptional()
-  @ApiPropertyOptional()
-  isCancelled: boolean;
-
   @TrimToNull()
   @IsString()
   @IsOptional()
