@@ -13,6 +13,7 @@ import { UpdateLegacyIssuePermitDto } from './dto/update-legacy-issue-permit.dto
 import { UpdateLegacyIssuePermitItemDto } from './dto/update-legacy-issue-permit-item.dto';
 import { ReorderLegacyIssuePermitItemsDto } from './dto/reorder-legacy-issue-permit-items.dto';
 import { ListLegacyIssuePermitPrintFiltersQueryDto } from './dto/list-print-filters-query.dto';
+import { CancelLegacyIssuePermitDto } from './dto/cancel-legacy-issue-permit.dto';
 
 @Controller('legacy-issue-permits')
 export class LegacyIssuePermitsController {
@@ -79,8 +80,12 @@ export class LegacyIssuePermitsController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.CANCEL_LEGACY_ISSUE_PERMIT)
   @ApiBearerAuth()
-  cancel(@Param('id', ParseUUIDPipe) id: string) {
-    return this.legacyIssuePermitsService.cancel(id);
+  cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() cancelDto: CancelLegacyIssuePermitDto,
+    @RequestUser() user: User,
+  ) {
+    return this.legacyIssuePermitsService.cancel(id, cancelDto, user);
   }
 
   @Post(':id/restore')
