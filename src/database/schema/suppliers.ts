@@ -1,5 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, boolean, index, uniqueIndex, check } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, boolean, date, index, uniqueIndex, check } from 'drizzle-orm/pg-core';
 import { createdAt, blacklistedAt, supplierClassificationEnum } from './common';
 import { users } from './users';
 import { cities, countries } from './locations';
@@ -82,6 +82,40 @@ export const supplierContactPersons = pgTable(
   ],
 );
 
+/** Egyptian Tax Authority advance-payment system renewal notices (نظام الدفعات المقدمة). */
+export const supplierAdvancePaymentCertificates = pgTable(
+  'supplier_advance_payment_certificates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    supplierId: uuid('supplier_id')
+      .notNull()
+      .references(() => suppliers.id),
+    validFrom: date('valid_from').notNull(),
+    validTo: date('valid_to').notNull(),
+    requestNumber: text('request_number'),
+    officeReferenceNumber: text('office_reference_number'),
+    issuedNumber: text('issued_number'),
+    noticeDate: date('notice_date'),
+    notes: text('notes'),
+    filename: text('filename'), // Stored under uploads/supplier-advance-payment-certificates/; optional
+    originalFilename: text('original_filename'),
+    createdAt,
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+  },
+  (table) => [
+    index('sapc_supplier_id_idx').on(table.supplierId),
+    index('sapc_valid_from_idx').on(table.validFrom),
+    index('sapc_created_by_idx').on(table.createdBy),
+    check('sapc_valid_range', sql`${table.validFrom} <= ${table.validTo}`),
+    check(
+      'sapc_filename_pair',
+      sql`(${table.filename} IS NULL) = (${table.originalFilename} IS NULL)`,
+    ),
+  ],
+);
+
 // ============================== RELATIONS ==============================
 
 export const suppliersRelations = relations(suppliers, ({ one, many }) => ({
@@ -97,6 +131,7 @@ export const suppliersRelations = relations(suppliers, ({ one, many }) => ({
   }),
   addresses: many(supplierAddresses),
   contactPersons: many(supplierContactPersons),
+  advancePaymentCertificates: many(supplierAdvancePaymentCertificates),
   materialPurchaseOrders: many(materialPurchaseOrders),
   productPurchaseOrders: many(productPurchaseOrders),
   quotationEmails: many(supplierQuotationEmails),
@@ -124,3 +159,18 @@ export const supplierContactPersonsRelations = relations(supplierContactPersons,
     references: [suppliers.id],
   }),
 }));
+
+export const supplierAdvancePaymentCertificatesRelations = relations(
+  supplierAdvancePaymentCertificates,
+  ({ one }) => ({
+    supplier: one(suppliers, {
+      fields: [supplierAdvancePaymentCertificates.supplierId],
+      references: [suppliers.id],
+    }),
+    createdBy: one(users, {
+      fields: [supplierAdvancePaymentCertificates.createdBy],
+      references: [users.id],
+      relationName: 'supplierAdvancePaymentCertificateCreatedBy',
+    }),
+  }),
+);

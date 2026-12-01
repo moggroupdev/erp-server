@@ -18,6 +18,7 @@ import { UpdateLegacyIssuePermitDto } from './dto/update-legacy-issue-permit.dto
 import { UpdateLegacyIssuePermitItemDto } from './dto/update-legacy-issue-permit-item.dto';
 import { ReorderLegacyIssuePermitItemsDto } from './dto/reorder-legacy-issue-permit-items.dto';
 import { ListLegacyIssuePermitPrintFiltersQueryDto } from './dto/list-print-filters-query.dto';
+import { CancelLegacyIssuePermitDto } from './dto/cancel-legacy-issue-permit.dto';
 
 const SST_SUFFIX_RE = /-\d+$/;
 
@@ -252,6 +253,7 @@ export class LegacyIssuePermitsService {
       with: {
         creator: { columns: { id: true, name: true } },
         createdBy: { columns: { id: true, name: true } },
+        cancelledByUser: { columns: { id: true, name: true } },
         customer: { columns: { id: true, code: true, name: true } },
         items: {
           orderBy: [asc(legacyIssuePermitItems.sequenceOrder)],
@@ -276,6 +278,62 @@ export class LegacyIssuePermitsService {
       );
 
     return transaction;
+  }
+
+  public async cancel(id: string, cancelDto: CancelLegacyIssuePermitDto, user: User) {
+    const existing = await this.db.query.legacyIssuePermits.findFirst({
+      where: eq(legacyIssuePermits.id, id),
+      columns: { id: true, isCancelled: true },
+    });
+
+    if (!existing)
+      throw new NotFoundException(
+        translate(`Legacy issue permit with ID ${id} does not exist.`, `لا يوجد إذن صرف مرحلي بالمعرف ${id}.`),
+      );
+
+    if (existing.isCancelled) {
+      throw new ConflictException(
+        translate('This issue permit is already cancelled.', 'إذن الصرف ملغي بالفعل.'),
+      );
+    }
+
+    const [updated] = await this.db
+      .update(legacyIssuePermits)
+      .set({
+        isCancelled: true,
+        cancellationReason: cancelDto.cancellationReason,
+        cancelledBy: user.id,
+      })
+      .where(eq(legacyIssuePermits.id, id))
+      .returning();
+
+    return updated;
+  }
+
+  public async restore(id: string) {
+    const existing = await this.db.query.legacyIssuePermits.findFirst({
+      where: eq(legacyIssuePermits.id, id),
+      columns: { id: true, isCancelled: true },
+    });
+
+    if (!existing)
+      throw new NotFoundException(
+        translate(`Legacy issue permit with ID ${id} does not exist.`, `لا يوجد إذن صرف مرحلي بالمعرف ${id}.`),
+      );
+
+    if (!existing.isCancelled) {
+      throw new ConflictException(
+        translate('This issue permit is not cancelled.', 'إذن الصرف ليس ملغى.'),
+      );
+    }
+
+    const [updated] = await this.db
+      .update(legacyIssuePermits)
+      .set({ isCancelled: false, cancellationReason: null, cancelledBy: null })
+      .where(eq(legacyIssuePermits.id, id))
+      .returning();
+
+    return updated;
   }
 
   public async updateHeader(id: string, updateDto: UpdateLegacyIssuePermitDto) {

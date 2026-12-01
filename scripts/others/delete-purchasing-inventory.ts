@@ -41,6 +41,7 @@ When --with-suppliers / interactive yes is chosen, also:
   supplier_quotations
   supplier_quotation_emails
   supplier_contact_persons
+  supplier_advance_payment_certificates
   supplier_addresses
   suppliers
 
@@ -82,6 +83,7 @@ const SUPPLIER_TABLES = [
   { name: 'supplier_quotations', table: schema.supplierQuotations },
   { name: 'supplier_quotation_emails', table: schema.supplierQuotationEmails },
   { name: 'supplier_contact_persons', table: schema.supplierContactPersons },
+  { name: 'supplier_advance_payment_certificates', table: schema.supplierAdvancePaymentCertificates },
   { name: 'supplier_addresses', table: schema.supplierAddresses },
   { name: 'suppliers', table: schema.suppliers },
 ] as const;
@@ -315,7 +317,7 @@ async function confirmDeletion(
     }
     if (withSuppliers) {
       console.log(
-        'Suppliers ARE included: supplier_quotation_items, supplier_quotations, supplier_quotation_emails, supplier_contact_persons, supplier_addresses, suppliers.',
+        'Suppliers ARE included: supplier_quotation_items, supplier_quotations, supplier_quotation_emails, supplier_contact_persons, supplier_advance_payment_certificates, supplier_addresses, suppliers.',
       );
       console.log('suppliers_code_seq will also restart at 1.');
     } else {

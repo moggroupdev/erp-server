@@ -1,16 +1,34 @@
-import { Controller, Get, Post, Body, Put, Delete, Param, ParseUUIDPipe, UseGuards, Query } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  ParseUUIDPipe,
+  UseGuards,
+  Query,
+  Header,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { ApiListQueries } from 'src/utils/decorators';
 import { type QueryParams, type User } from 'src/utils/types';
 import { PermissionGuard } from 'src/modules/auth/guards/permission.guard';
 import { AllowedPermission } from 'src/modules/auth/decorators/allowed-permission.decorator';
 import { RequestUser } from 'src/modules/auth/decorators/request-user.decorator';
 import { PERMISSIONS } from 'src/utils/constants';
+import { DocumentUploadInterceptor } from 'src/utils/interceptors/document-upload.interceptor';
 import { SuppliersService } from './suppliers.service';
 import { CreateSupplierDto } from './dto/create-supplier.dto';
 import { CreateAddressDto } from 'src/utils/dto/create-address.dto';
 import { CreateContactPersonDto } from 'src/utils/dto/create-contact-person.dto';
 import { UpdateSupplierDto } from './dto/update-supplier.dto';
+import { CreateAdvancePaymentCertificateDto } from './dto/create-advance-payment-certificate.dto';
+import { UpdateAdvancePaymentCertificateDto } from './dto/update-advance-payment-certificate.dto';
 
 @Controller('suppliers')
 export class SuppliersController {
@@ -118,5 +136,100 @@ export class SuppliersController {
     @Param('contactPersonId', ParseUUIDPipe) contactPersonId: string,
   ) {
     return this.suppliersService.setPrimaryContactPerson(id, contactPersonId);
+  }
+
+  // ========================= Advance payment certificates =========================
+
+  @Get(':id/advance-payment-certificates')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SUPPLIER_ADVANCE_PAYMENT_CERTIFICATES)
+  @ApiBearerAuth()
+  listAdvancePaymentCertificates(@Param('id', ParseUUIDPipe) id: string) {
+    return this.suppliersService.listAdvancePaymentCertificates(id);
+  }
+
+  @Post(':id/advance-payment-certificates')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.ADD_SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE)
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        validFrom: { type: 'string', format: 'date' },
+        validTo: { type: 'string', format: 'date' },
+        requestNumber: { type: 'string' },
+        officeReferenceNumber: { type: 'string' },
+        issuedNumber: { type: 'string' },
+        noticeDate: { type: 'string', format: 'date' },
+        notes: { type: 'string' },
+      },
+      required: ['validFrom', 'validTo'],
+    },
+  })
+  @UseInterceptors(DocumentUploadInterceptor('file'))
+  addAdvancePaymentCertificate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateAdvancePaymentCertificateDto,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @RequestUser() user: User,
+  ) {
+    return this.suppliersService.addAdvancePaymentCertificate(id, dto, file, user);
+  }
+
+  @Patch(':id/advance-payment-certificates/:certificateId')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE)
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        validFrom: { type: 'string', format: 'date' },
+        validTo: { type: 'string', format: 'date' },
+        requestNumber: { type: 'string' },
+        officeReferenceNumber: { type: 'string' },
+        issuedNumber: { type: 'string' },
+        noticeDate: { type: 'string', format: 'date' },
+        notes: { type: 'string' },
+        removeFile: { type: 'boolean' },
+      },
+    },
+  })
+  @UseInterceptors(DocumentUploadInterceptor('file'))
+  updateAdvancePaymentCertificate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('certificateId', ParseUUIDPipe) certificateId: string,
+    @Body() dto: UpdateAdvancePaymentCertificateDto,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    return this.suppliersService.updateAdvancePaymentCertificate(id, certificateId, dto, file);
+  }
+
+  @Get(':id/advance-payment-certificates/:certificateId/file')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SUPPLIER_ADVANCE_PAYMENT_CERTIFICATES)
+  @ApiBearerAuth()
+  @Header('Cache-Control', 'no-store')
+  getAdvancePaymentCertificateFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('certificateId', ParseUUIDPipe) certificateId: string,
+  ) {
+    return this.suppliersService.getAdvancePaymentCertificateFile(id, certificateId);
+  }
+
+  @Delete(':id/advance-payment-certificates/:certificateId')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.DELETE_SUPPLIER_ADVANCE_PAYMENT_CERTIFICATE)
+  @ApiBearerAuth()
+  deleteAdvancePaymentCertificate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('certificateId', ParseUUIDPipe) certificateId: string,
+  ) {
+    return this.suppliersService.deleteAdvancePaymentCertificate(id, certificateId);
   }
 }

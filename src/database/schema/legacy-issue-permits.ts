@@ -45,6 +45,10 @@ export const legacyIssuePermits = pgTable(
     hasMultipleCustomers: boolean('has_multiple_customers').notNull().default(false),
     isSst: boolean('is_sst').notNull().default(false),
     isCancelled: boolean('is_cancelled').notNull().default(false),
+    // @APP_CHECKED - Required (non-blank) when cancelling; cleared on restore
+    cancellationReason: text('cancellation_reason'),
+    // @APP_CHECKED - Set from request user on cancel; cleared on restore
+    cancelledBy: uuid('cancelled_by'),
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by').notNull(),
@@ -58,6 +62,11 @@ export const legacyIssuePermits = pgTable(
     foreignKey({
       name: 'lip_created_by_fk',
       columns: [table.createdBy],
+      foreignColumns: [users.id],
+    }),
+    foreignKey({
+      name: 'lip_cancelled_by_fk',
+      columns: [table.cancelledBy],
       foreignColumns: [users.id],
     }),
     foreignKey({
@@ -79,6 +88,7 @@ export const legacyIssuePermits = pgTable(
     index('legacy_issue_permit_customer_id_idx').on(table.customerId),
     index('legacy_issue_permit_created_at_idx').on(table.createdAt),
     index('legacy_issue_permit_created_by_idx').on(table.createdBy),
+    index('legacy_issue_permit_cancelled_by_idx').on(table.cancelledBy),
     index('legacy_issue_permit_maintenance_order_type_idx').on(table.maintenanceOrderType),
     check(
       'legacy_issue_permit_issue_order_pair',
@@ -111,6 +121,14 @@ export const legacyIssuePermits = pgTable(
         AND ${table.contractNumber} IS NULL
         AND ${table.maintenanceOrderNumber} IS NULL
       )`,
+    ),
+    check(
+      'legacy_issue_permit_cancellation_reason_required',
+      sql`(${table.isCancelled} = true) = (${table.cancellationReason} IS NOT NULL)`,
+    ),
+    check(
+      'legacy_issue_permit_cancelled_by_required',
+      sql`(${table.isCancelled} = true) = (${table.cancelledBy} IS NOT NULL)`,
     ),
   ],
 );
@@ -152,6 +170,11 @@ export const legacyIssuePermitsRelations = relations(legacyIssuePermits, ({ one,
     fields: [legacyIssuePermits.createdBy],
     references: [users.id],
     relationName: 'legacyIssuePermitCreatedBy',
+  }),
+  cancelledByUser: one(users, {
+    fields: [legacyIssuePermits.cancelledBy],
+    references: [users.id],
+    relationName: 'legacyIssuePermitCancelledBy',
   }),
   customer: one(customers, {
     fields: [legacyIssuePermits.customerId],

@@ -701,6 +701,20 @@
       "when": 1795958385619,
       "tag": "0099_cultured_silver_samurai",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796043111342,
+      "tag": "0100_outgoing_patch",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1796122341560,
+      "tag": "0101_clean_blackheart",
+      "breakpoints": true
     }
   ]
 }

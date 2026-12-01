@@ -35,6 +35,7 @@ Auto-generated on `INSERT` when `code` is null (see [`triggers.sql`](../sql/trig
 | suppliers                                         | uuid        | SUP   | blacklistedAt field         | YES       | YES (NOT NULL)                 |
 | supplier_addresses                                | uuid        | —     | NO                          | NO        | NO                             |
 | supplier_contact_persons                          | uuid        | —     | NO                          | NO        | NO                             |
+| supplier_advance_payment_certificates             | uuid        | —     | Hard delete                 | YES       | YES (NOT NULL)                 |
 | material_category_mains                           | uuid        | —     | NO                          | NO        | NO                             |
 | material_category_subs                            | uuid        | —     | NO                          | NO        | NO                             |
 | product_category_mains                            | uuid        | —     | NO                          | NO        | NO                             |
@@ -91,7 +92,7 @@ Auto-generated on `INSERT` when `code` is null (see [`triggers.sql`](../sql/trig
 | production_plan_item_notes                        | uuid        | —     | NO                          | YES       | YES (NOT NULL)                 |
 | inventory_transactions                            | uuid        | IVT   | NO                          | YES       | YES (NOT NULL)                 |
 | inventory_transaction_items                       | uuid        | —     | NO                          | NO        | NO                             |
-| legacy_issue_permits                              | uuid        | —     | isCancelled / isSst flags   | YES       | YES (NOT NULL)                 |
+| legacy_issue_permits                              | uuid        | —     | isCancelled / isSst / cancellationReason / cancelledBy | YES       | YES (NOT NULL)                 |
 | legacy_issue_permit_items                         | uuid        | —     | NO                          | NO        | NO                             |
 | login_history                                     | uuid        | —     | NO                          | YES       | NO                             |
 | audit_logs                                        | uuid        | —     | NO (append-only)            | YES       | NO (`operation_name` nullable) |

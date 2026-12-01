@@ -90,7 +90,7 @@ Skip when DB already enforces (checks, partial unique indexes, deferred triggers
 
 - List excludes blacklisted rows unless `blacklisted=true` (exact value). Pickers and the suppliers print list stay on the active set.
 - `GET /customers/:id` and `GET /suppliers/:id` still return a blacklisted record.
-- While blacklisted: reject header update, address writes (add / set default), and contact-person writes (add / set primary). Reads stay allowed.
+- While blacklisted: reject header update, address writes (add / set default), contact-person writes (add / set primary), and advance-payment certificate writes (add / update / delete). Reads stay allowed.
 - Existing contracts, orders, and invoices stay as they are. Creating a new document with an already-known id is not extra-blocked.
 - `PUT /customers/:id/blacklist` and `DELETE /customers/:id/blacklist` (same for suppliers). Permission: `update_customer` / `update_supplier`.
 
@@ -132,6 +132,12 @@ All sources live on the header — one source event per transaction; items only 
 - When `has_multiple_customers` is true: `customer_id`, `contract_number`, and `maintenance_order_number` must all be null
 - `legacy_issue_permits.customer_id` — optional FK to `customers`; verified to exist when set. Hard-delete of a referenced customer is blocked by the FK
 - `legacy_issue_permits.is_sst` — boolean (default false). SST and normal permits share the table; uniqueness of `issue_permit_number` is split by two partial unique indexes (`lip_number_normal_uidx` where `is_sst = false`, `lip_number_sst_uidx` where `is_sst = true`), so the same paper number may exist once in each group
+- `legacy_issue_permits.is_cancelled` — boolean (default false). Create/update header DTOs omit it; toggled only via dedicated endpoints. Cancelled permits remain editable (header + items) under `update_legacy_issue_permit`
+- `legacy_issue_permits.cancellation_reason` (`@APP_CHECKED`) — required (trimmed non-empty) when cancelling; null when not cancelled. DB check: `(is_cancelled = true) = (cancellation_reason IS NOT NULL)`. Create/update header DTOs omit it
+- `legacy_issue_permits.cancelled_by` (`@APP_CHECKED`) — set from the request user on cancel; null when not cancelled. DB check: `(is_cancelled = true) = (cancelled_by IS NOT NULL)`. Create/update header DTOs omit it
+- `POST /legacy-issue-permits/:id/cancel` — body `{ cancellationReason }`; sets `is_cancelled = true`, stores the reason, and sets `cancelled_by` to the actor (`cancel_legacy_issue_permit`); 409 if already cancelled
+- `POST /legacy-issue-permits/:id/restore` — sets `is_cancelled = false` and clears `cancellation_reason` / `cancelled_by` (`restore_legacy_issue_permit`); 409 if not cancelled
+- Migration note: before adding `legacy_issue_permit_cancellation_reason_required` / `legacy_issue_permit_cancelled_by_required`, backfill any existing cancelled rows with a non-null `cancellation_reason` (e.g. a placeholder) and `cancelled_by` (e.g. `created_by`) so the checks can be applied
 - SST number allocation (`@APP_CHECKED`): client sends the paper number only (no trailing `-<digits>`). On create (and on update when SST is turned on or the paper number changes), the service takes a transaction advisory lock on the paper number, finds `max` existing SST suffix for that base, and stores `{paper}-{max+1}` (deleted suffixes are not reused). If SST stays on and the paper number is unchanged, the current stored suffix is kept. Turning SST off stores the bare paper number and fails if another normal permit already has it
 - Migration backfill (edit generated SQL before `db:migrate`): set `permit_type` from old `work_order_number_type` (`base_contract` → `contract_review`, else → `maintenance_order`); null out maintenance type on former `base_contract` rows; rename `work_order_number` → `maintenance_order_number` and `work_order_number_type` → `maintenance_order_type`; recreate enum without `base_contract`; then add the new checks
 
@@ -349,6 +355,15 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 ### Contact persons
 
 - At most one primary contact per customer (`customer_contact_persons_one_primary`) and per supplier (`supplier_contact_persons_one_primary`); setting a new primary clears the previous one in `addContactPerson` and `setPrimaryContactPerson`
+
+### Supplier advance payment certificates
+
+Egyptian Tax Authority notices for the advance-payment system (نظام الدفعات المقدمة). Stored under the supplier; optional scan/PDF under `uploads/supplier-advance-payment-certificates/`.
+
+- `valid_from` / `valid_to` are calendar dates (inclusive). DB enforces `valid_from <= valid_to`.
+- Overlapping validity ranges for the same supplier are rejected in the service (409). Status (active / upcoming / expired) is derived in the UI from today's date — no status column.
+- Optional attachment: `filename` and `original_filename` are a null pair (`sapc_filename_pair`). Create/update may omit the file; update without a new file keeps the existing attachment. Update may clear the attachment via `removeFile=true` (multipart), or replace it with a new upload. Multer original names are re-decoded from Latin-1 when needed so Arabic filenames store correctly.
+- Blacklisted suppliers: certificate writes rejected (same as addresses / contacts).
 
 ---
 
