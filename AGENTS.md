@@ -141,6 +141,8 @@ After a product-category-tree schema change: search schema for those FKs and com
 
 **Audit maintenance rule:** service/controller/DTO changes usually do not need audit-specific code. Existing and new writes are captured automatically through the wrapped Drizzle pool. Touch `triggers.sql` only when excluding a table from auditing or when a new child table needs parent/root linkage.
 
+**Audited tables list (erp-app):** Whenever you add, rename, or remove a table that is audited, update the same change in erp-app `src/lib/constants/audit-tables.ts`: `AUDITED_TABLE_VALUES` and `AUDITED_TABLE_LABELS` (English and Arabic). The audit logs page filters and labels tables from that file. A table missing there shows its raw name and cannot be picked in the Table filter.
+
 ### Keeping docs in sync
 
 After **every** change, update all affected docs in the **same** change — never leave them stale.
@@ -148,6 +150,7 @@ After **every** change, update all affected docs in the **same** change — neve
 | Change type                                                                     | Update                                                                                                                                            |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | New/changed table                                                               | `tables-summary.md`                                                                                                                               |
+| Added, renamed, or removed audited table                                        | erp-app `src/lib/constants/audit-tables.ts` (`AUDITED_TABLE_VALUES` + `AUDITED_TABLE_LABELS`, see Docs & triggers → Audited tables list)          |
 | New/changed FK, unique, or column involving `materials.code`                    | `MaterialMergeService` (see Schema → Material merge service) **and** `MaterialsService.collectDeleteImpact` (see Schema → Material delete impact) |
 | New/changed FK, unique, or column involving `customers.id` / customer addresses | `CustomerMergeService` (see Schema → Customer merge service)                                                                                      |
 | New/changed FK or table hanging off the product-category tree                   | `scripts/others/delete-product-category-main.ts` (see Schema → Product main-category delete script)                                               |
