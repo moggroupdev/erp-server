@@ -37,6 +37,7 @@
     "delete:anonymous-audit-logs": "ts-node -r tsconfig-paths/register scripts/others/delete-anonymous-audit-logs.ts",
     "delete:product-category-main": "ts-node -r tsconfig-paths/register scripts/others/delete-product-category-main.ts",
     "mark:pre-go-live-requisitions": "ts-node -r tsconfig-paths/register scripts/others/mark-pre-go-live-requisitions.ts",
+    "add:supplier-advance-payment-certificates-2026": "ts-node -r tsconfig-paths/register scripts/others/add-supplier-advance-payment-certificates-2026.ts",
     "update:seeded-material-descriptions": "ts-node -r tsconfig-paths/register scripts/others/update-seeded-material-descriptions.ts",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
     "format": "prettier --write \"{src,test}/**/*.ts\""
