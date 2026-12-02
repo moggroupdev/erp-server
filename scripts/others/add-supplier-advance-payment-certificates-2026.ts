@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { parseArgs } from 'node:util';
@@ -81,42 +81,57 @@ function maskConnectionString(url: string): string {
   }
 }
 
-function positiveWithholdingSuppliers() {
-  return sql`(
-    SELECT ${schema.supplierInvoices.supplierId}
-    FROM ${schema.supplierInvoices}
-    WHERE ${schema.supplierInvoices.withholdingTaxAmount} > 0
+// Keep table names qualified. Drizzle drops "suppliers"."id" to "id" inside a
+// nested sql fragment, and Postgres then binds that to the inner table's id.
+const suppliersId = sql.raw('"suppliers"."id"');
+
+function hasInvoicesSql() {
+  return sql`EXISTS (
+    SELECT 1
+    FROM "supplier_invoices" AS "sinv_any"
+    WHERE "sinv_any"."supplier_id" = ${suppliersId}
   )`;
 }
 
-function overlappingCertificate(supplierId: typeof schema.suppliers.id) {
+function hasPositiveWithholdingSql() {
   return sql`EXISTS (
     SELECT 1
-    FROM ${schema.supplierAdvancePaymentCertificates}
-    WHERE ${schema.supplierAdvancePaymentCertificates.supplierId} = ${supplierId}
-      AND ${schema.supplierAdvancePaymentCertificates.validFrom} <= ${VALID_TO}
-      AND ${schema.supplierAdvancePaymentCertificates.validTo} >= ${VALID_FROM}
+    FROM "supplier_invoices" AS "sinv_wht"
+    WHERE "sinv_wht"."supplier_id" = ${suppliersId}
+      AND "sinv_wht"."withholding_tax_amount" > 0
+  )`;
+}
+
+function hasOverlappingCertificateSql() {
+  return sql`EXISTS (
+    SELECT 1
+    FROM "supplier_advance_payment_certificates" AS "sapc_overlap"
+    WHERE "sapc_overlap"."supplier_id" = ${suppliersId}
+      AND "sapc_overlap"."valid_from" <= ${VALID_TO}
+      AND "sapc_overlap"."valid_to" >= ${VALID_FROM}
+  )`;
+}
+
+function invoiceCountSql() {
+  return sql<number>`(
+    SELECT count(*)::int
+    FROM "supplier_invoices" AS "sinv_count"
+    WHERE "sinv_count"."supplier_id" = ${suppliersId}
   )`;
 }
 
 async function loadSuppliers(
   db: SeedClient,
 ): Promise<{ untouched: SupplierRow[]; excluded: SupplierRow[]; skipped: SupplierRow[]; targets: SupplierRow[] }> {
-  const invoiceCount = sql<number>`(
-    SELECT count(*)::int
-    FROM ${schema.supplierInvoices}
-    WHERE ${schema.supplierInvoices.supplierId} = ${schema.suppliers.id}
-  )`;
-
   const rows = await db
     .select({
       id: schema.suppliers.id,
       code: schema.suppliers.code,
       name: schema.suppliers.name,
       blacklistedAt: schema.suppliers.blacklistedAt,
-      invoiceCount,
-      hasPositiveWithholding: sql<boolean>`${schema.suppliers.id} IN ${positiveWithholdingSuppliers()}`,
-      hasOverlap: overlappingCertificate(schema.suppliers.id),
+      invoiceCount: invoiceCountSql(),
+      hasPositiveWithholding: hasPositiveWithholdingSql(),
+      hasOverlap: hasOverlappingCertificateSql(),
     })
     .from(schema.suppliers)
     .orderBy(asc(schema.suppliers.name));
@@ -267,28 +282,7 @@ async function main() {
       const stillMissing = await tx
         .select({ id: schema.suppliers.id })
         .from(schema.suppliers)
-        .where(
-          and(
-            sql`EXISTS (
-              SELECT 1
-              FROM ${schema.supplierInvoices}
-              WHERE ${schema.supplierInvoices.supplierId} = ${schema.suppliers.id}
-            )`,
-            sql`${schema.suppliers.id} NOT IN ${positiveWithholdingSuppliers()}`,
-            notExists(
-              tx
-                .select({ id: schema.supplierAdvancePaymentCertificates.id })
-                .from(schema.supplierAdvancePaymentCertificates)
-                .where(
-                  and(
-                    eq(schema.supplierAdvancePaymentCertificates.supplierId, schema.suppliers.id),
-                    lte(schema.supplierAdvancePaymentCertificates.validFrom, VALID_TO),
-                    gte(schema.supplierAdvancePaymentCertificates.validTo, VALID_FROM),
-                  ),
-                ),
-            ),
-          ),
-        );
+        .where(and(hasInvoicesSql(), sql`NOT ${hasPositiveWithholdingSql()}`, sql`NOT ${hasOverlappingCertificateSql()}`));
 
       if (stillMissing.length !== 0) {
         throw new Error(`${stillMissing.length} supplier(s) still have no overlapping certificate. Rolling back.`);
