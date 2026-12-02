@@ -31,6 +31,14 @@ export class AuditLogsController {
     return this.auditLogsService.materialTimeline(code, query);
   }
 
+  @Get('operation-names')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_AUDIT_LOGS)
+  @ApiBearerAuth()
+  listOperationNames(@Query('keyword') keyword?: string) {
+    return this.auditLogsService.listOperationNames(keyword);
+  }
+
   @Get(':id')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_AUDIT_LOGS)

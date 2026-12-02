@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import { auditLogs } from 'src/database/schema';
@@ -81,6 +81,9 @@ const CHILD_TABLES = ['material_unit_conversions', 'manufactured_material_boms']
 
 const DEFAULT_TIMELINE_LIMIT = 20;
 
+/** Max operation names returned to the list filter picker. */
+const OPERATION_NAME_OPTIONS_LIMIT = 100;
+
 @Injectable()
 export class AuditLogsService {
   constructor(
@@ -97,6 +100,25 @@ export class AuditLogsService {
       // List omits full snapshots — use get() for forensic reconstruction
       columns: { oldRow: false, newRow: false },
     });
+  }
+
+  /** Distinct `operation_name` values for the list filter picker, optionally narrowed by keyword. */
+  public async listOperationNames(keyword?: string): Promise<string[]> {
+    const term = keyword?.trim();
+
+    const rows = await this.db
+      .selectDistinct({ name: auditLogs.operationName })
+      .from(auditLogs)
+      .where(
+        and(
+          isNotNull(auditLogs.operationName),
+          term ? ilike(auditLogs.operationName, `%${term}%`) : undefined,
+        ),
+      )
+      .orderBy(asc(auditLogs.operationName))
+      .limit(OPERATION_NAME_OPTIONS_LIMIT);
+
+    return rows.map((row) => row.name).filter((name): name is string => !!name);
   }
 
   public async get(id: string) {
