@@ -38,6 +38,7 @@
     "delete:product-category-main": "ts-node -r tsconfig-paths/register scripts/others/delete-product-category-main.ts",
     "mark:pre-go-live-requisitions": "ts-node -r tsconfig-paths/register scripts/others/mark-pre-go-live-requisitions.ts",
     "add:supplier-advance-payment-certificates-2026": "ts-node -r tsconfig-paths/register scripts/others/add-supplier-advance-payment-certificates-2026.ts",
+    "analyze:supplier-invoice-tax-numbers": "ts-node -r tsconfig-paths/register scripts/others/analyze-supplier-invoice-tax-numbers.ts",
     "update:seeded-material-descriptions": "ts-node -r tsconfig-paths/register scripts/others/update-seeded-material-descriptions.ts",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
     "format": "prettier --write \"{src,test}/**/*.ts\""
@@ -57,6 +58,7 @@
     "drizzle-orm": "^0.44.7",
     "exceljs": "^4.4.0",
     "multer": "^2.0.2",
+    "pdfjs-dist": "^4.10.38",
     "pg": "^8.16.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
