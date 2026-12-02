@@ -195,6 +195,7 @@ Module: [`src/modules/audit-logs/`](../../modules/audit-logs/).
 | Endpoint | Permission | Behavior |
 | -------- | ---------- | -------- |
 | `GET /audit-logs` | `read_audit_logs` | Paginated list; filters/sort via `QueryBuilderService`; **excludes** `oldRow` / `newRow` |
+| `GET /audit-logs/operation-names?keyword=` | `read_audit_logs` | Distinct `operation_name` values (sorted, max 100) for the list filter picker; optional case-insensitive `keyword` |
 | `GET /audit-logs/materials/:code/timeline` | `read_audit_logs` | Curated material change history (see below); **excludes** raw snapshots |
 | `GET /audit-logs/:id` | `read_audit_logs` | Full row including snapshots; includes `actorUser` relation |
 
@@ -206,6 +207,7 @@ Module: [`src/modules/audit-logs/`](../../modules/audit-logs/).
 | `recordId` | Specific row timeline |
 | `actorUserId` | User activity |
 | `operationId` | All changes in one request |
+| `operationName` | Exact request label (`METHOD /route`); pick values from `GET /audit-logs/operation-names` |
 | `action` | `insert` / `update` / `delete` |
 | `parentTableName` + `parentRecordId` | Immediate parent timeline |
 | `rootTableName` + `rootRecordId` | Whole document tree |
