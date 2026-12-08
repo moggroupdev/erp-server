@@ -20,10 +20,11 @@ Sync/validation rules → `[application-logic.md](./application-logic.md)`.
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `contracts.customer_id`          | `inquiries.customer_id` via `inquiry_id` when set; entered directly when `inquiry_id` is null                    | Filter contract reviews by customer without joining inquiries |
 | `maintenance_orders.customer_id` | `customer_addresses.customer_id` via `customer_address_id`; or service agreement address when `service_contract` | Filter MOs by customer without deep joins              |
-| `inquiry_items.product_code`     | `product_dimensions.product_code` via `product_dimension_id`                                                     | Filter lines by product without joining dimensions     |
+| `inquiry_items.product_code`     | `product_dimensions.product_code` via `product_dimension_id` when `item_type = product` (null on material lines) | Filter product lines by product without joining dimensions |
 | `offer_items.product_code`       | Same                                                                                                             | Same                                                   |
-| `preview_items.product_code`     | Same                                                                                                             | Same                                                   |
-| `contract_items.product_code`    | Same                                                                                                             | Same                                                   |
+| `preview_items.product_code`     | Same (preview stays product-only)                                                                                | Same                                                   |
+| `contract_items.product_code`    | Same as inquiry/offer                                                                                            | Same                                                   |
+| `product_units.contract_item_type` / `product_purchase_order_items.contract_item_type` / `delivery_material_items.contract_item_type` | Constant discriminator (`product` or `material`) for composite FK to `contract_items(id, item_type)` | Block product-unit / PPO links to material lines and material-delivery links to product lines |
 | `supplier_invoices.supplier_id`  | Linked order's `supplier_id` (`material_purchase_orders`, `product_purchase_orders`, or `outsourcing_orders`) | Unique (supplier, invoice number) and supplier filters without joining the parent order |
 
 **Sync:** copy from canonical source on INSERT; immutable unless the driving FK changes (re-validate in service). Exception: `contracts.customer_id` is entered directly when `inquiry_id` is null.
@@ -45,8 +46,8 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 
 | Column                                  | Source                                                                                      |
 | --------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `offers.total_amount`                   | `SUM(quantity × unit_price)` from `offer_items`                                             |
-| `contracts.total_amount`                | `SUM(quantity × unit_price)` from `contract_items` where `cancelled_at IS NULL`; null when any active line has no `unit_price`. **Temporary** legacy paper-backfill only — not the ERP-native model |
+| `offers.total_amount`                   | `SUM(quantity × unit_price)` from `offer_items` (product and material lines)                |
+| `contracts.total_amount`                | `SUM(quantity × unit_price)` from `contract_items` where `cancelled_at IS NULL` (product and material lines); null when any active line has no `unit_price`. **Temporary** legacy paper-backfill only — not the ERP-native model |
 | `material_purchase_orders.total_amount` | `SUM(quantity_ordered × unit_price)` from `material_purchase_order_items`                   |
 | `product_purchase_orders.total_amount`  | `SUM(quantity_ordered × unit_price)` from `product_purchase_order_items`                    |
 | `outsourcing_orders.total_amount`       | `SUM(quantity_ordered × unit_manufacturing_cost)` from `outsourcing_order_items`            |

@@ -1,5 +1,15 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, integer, index, check, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  index,
+  check,
+  unique,
+  uniqueIndex,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
 import {
   numeric,
   createdAt,
@@ -7,18 +17,23 @@ import {
   nonNegativeNullableQuantityCheck,
   positiveQuantityCheck,
   positiveNullableQuantityCheck,
+  lineItemTypeEnum,
+  lineItemShapeConstraints,
+  materialUnitEnum,
 } from './common';
 import { customers, customerAddresses } from './customers';
 import { products, productDimensions } from './products';
+import { materials } from './materials';
 import { inquiries } from './inquiries';
 import { previews } from './previews';
 import { offers } from './offers';
 import { users } from './users';
-import { deliveries } from './deliveries';
+import { deliveries, deliveryMaterialItems } from './deliveries';
 import { installations } from './installations';
 import { productUnits } from './product-units';
 import { productPurchaseOrderItems } from './purchasing-products';
 import { materialPurchaseRequisitionItemContractItems } from './purchasing-materials';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 // This represents the contract review between the customer and the company (An Order)
 export const contracts = pgTable(
@@ -102,16 +117,15 @@ export const contractItems = pgTable(
     contractId: uuid('contract_id')
       .notNull()
       .references(() => contracts.id),
-    productDimensionId: uuid('product_dimension_id')
-      .notNull()
-      .references(() => productDimensions.id),
-    productCode: text('product_code')
-      .notNull()
-      .references(() => products.code), // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id
+    itemType: lineItemTypeEnum('item_type').notNull().default(LINE_ITEM_TYPES.PRODUCT),
+    productDimensionId: uuid('product_dimension_id').references(() => productDimensions.id),
+    productCode: text('product_code').references(() => products.code), // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id when item_type = product
+    materialCode: text('material_code').references(() => materials.code),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected'), // @APP_CHECKED - Required for material lines; must be the material's base unit or one of its conversions
     title: text('title'),
     notes: text('notes'),
     unitPrice: numeric('unit_price'), // @HISTORICAL_SNAPSHOT - Pre-discount quoted price; changes via cancel-and-replace only. @APP_CHECKED - Required on ERP-native contract reviews; nullable on legacy
-    quantity: integer('quantity').notNull().default(1),
+    quantity: numeric('quantity').notNull().default(1),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id), // May differ from contract creator when lines are appended later
@@ -124,11 +138,17 @@ export const contractItems = pgTable(
     index('contract_items_contract_id_idx').on(table.contractId),
     index('contract_items_product_dimension_id_idx').on(table.productDimensionId),
     index('contract_items_product_code_idx').on(table.productCode),
+    index('contract_items_material_code_idx').on(table.materialCode),
     index('contract_items_created_by_idx').on(table.createdBy),
     index('contract_items_cancelled_at_idx').on(table.cancelledAt),
     index('contract_items_previous_version_id_idx').on(table.previousVersionId),
+    unique('contract_items_id_item_type_unique').on(table.id, table.itemType),
+    uniqueIndex('contract_items_active_material_unique')
+      .on(table.contractId, table.materialCode)
+      .where(sql`${table.materialCode} IS NOT NULL AND ${table.cancelledAt} IS NULL`),
     positiveQuantityCheck('contract_items_quantity_positive', table.quantity),
     positiveNullableQuantityCheck('contract_items_unit_price_positive', table.unitPrice),
+    ...lineItemShapeConstraints(table, 'contract_items'),
   ],
 );
 
@@ -183,6 +203,10 @@ export const contractItemsRelations = relations(contractItems, ({ one, many }) =
     fields: [contractItems.productCode],
     references: [products.code],
   }),
+  material: one(materials, {
+    fields: [contractItems.materialCode],
+    references: [materials.code],
+  }),
   createdByUser: one(users, {
     fields: [contractItems.createdBy],
     references: [users.id],
@@ -204,4 +228,5 @@ export const contractItemsRelations = relations(contractItems, ({ one, many }) =
   productUnits: many(productUnits),
   productPurchaseOrderItems: many(productPurchaseOrderItems),
   materialPurchaseRequisitionItemAllocations: many(materialPurchaseRequisitionItemContractItems),
+  deliveryMaterialItems: many(deliveryMaterialItems),
 }));

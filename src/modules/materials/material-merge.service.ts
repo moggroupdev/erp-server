@@ -11,6 +11,9 @@ import {
   legacyIssuePermitItems,
   maintenanceOrderMaterials,
   outsourcingOrderItems,
+  contractItems,
+  offerItems,
+  inquiryItems,
 } from 'src/database/schema';
 import { type MaterialType, type MaterialUnit, type User } from 'src/utils/types';
 import { translate } from 'src/utils/i18n/translate';
@@ -133,6 +136,9 @@ const UNIT_SCAN_TARGETS: { table: string; materialColumn: string; unitColumn: st
   { table: 'outsourcing_order_items', materialColumn: 'manufactured_material_code', unitColumn: 'unit_of_measurement_selected' },
   { table: 'product_standard_boms', materialColumn: 'material_code', unitColumn: 'unit_of_measurement_selected' },
   { table: 'manufactured_material_boms', materialColumn: 'material_code', unitColumn: 'unit_of_measurement_selected' },
+  { table: 'contract_items', materialColumn: 'material_code', unitColumn: 'unit_of_measurement_selected' },
+  { table: 'offer_items', materialColumn: 'material_code', unitColumn: 'unit_of_measurement_selected' },
+  { table: 'inquiry_items', materialColumn: 'material_code', unitColumn: 'unit_of_measurement_selected' },
 ];
 
 /** Hardcoded material FK inventory for merge. Keep in sync with material FKs (see AGENTS.md → Material merge service). */
@@ -628,6 +634,9 @@ export class MaterialMergeService {
       outsourcingOrders,
       requestForQuotations,
       supplierQuotations,
+      contractItemRefs,
+      offerItemRefs,
+      inquiryItemRefs,
       mmBomRowCount,
     ] = await Promise.all([
       this.countSql(db, sql`SELECT count(*)::int AS count FROM material_unit_conversions WHERE material_code = ${remove}`),
@@ -651,6 +660,9 @@ export class MaterialMergeService {
       ),
       this.countSql(db, sql`SELECT count(*)::int AS count FROM request_for_quotation_items WHERE material_code = ${remove}`),
       this.countSql(db, sql`SELECT count(*)::int AS count FROM supplier_quotation_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM contract_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM offer_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM inquiry_items WHERE material_code = ${remove}`),
       this.countSql(
         db,
         sql`SELECT count(*)::int AS count FROM manufactured_material_boms WHERE manufactured_material_code = ${remove} OR material_code = ${remove}`,
@@ -670,6 +682,9 @@ export class MaterialMergeService {
       { key: 'outsourcingOrders', count: outsourcingOrders },
       { key: 'requestForQuotations', count: requestForQuotations },
       { key: 'supplierQuotations', count: supplierQuotations },
+      { key: 'contractItems', count: contractItemRefs },
+      { key: 'offerItems', count: offerItemRefs },
+      { key: 'inquiryItems', count: inquiryItemRefs },
     ];
 
     const usedUnits = [
@@ -822,6 +837,53 @@ export class MaterialMergeService {
           `,
         ),
       },
+      {
+        labelEn: 'Same contract review already has both materials as active lines',
+        labelAr: 'نفس مراجعة العقد تحتوي بالفعل على المادتين كبنود نشطة',
+        ids: await this.collisionParentIds(
+          db,
+          sql`
+            SELECT c.code AS parent_id
+            FROM contract_items k
+            INNER JOIN contract_items r
+              ON r.contract_id = k.contract_id
+            INNER JOIN contracts c
+              ON c.id = k.contract_id
+            WHERE k.material_code = ${keep}
+              AND r.material_code = ${remove}
+              AND k.cancelled_at IS NULL
+              AND r.cancelled_at IS NULL
+          `,
+        ),
+      },
+      {
+        labelEn: 'Same offer already has both materials',
+        labelAr: 'نفس العرض يحتوي بالفعل على المادتين',
+        ids: await this.collisionParentIds(
+          db,
+          sql`
+            SELECT k.offer_id::text AS parent_id
+            FROM offer_items k
+            INNER JOIN offer_items r
+              ON r.offer_id = k.offer_id
+            WHERE k.material_code = ${keep} AND r.material_code = ${remove}
+          `,
+        ),
+      },
+      {
+        labelEn: 'Same inquiry already has both materials',
+        labelAr: 'نفس الاستفسار يحتوي بالفعل على المادتين',
+        ids: await this.collisionParentIds(
+          db,
+          sql`
+            SELECT k.inquiry_id::text AS parent_id
+            FROM inquiry_items k
+            INNER JOIN inquiry_items r
+              ON r.inquiry_id = k.inquiry_id
+            WHERE k.material_code = ${keep} AND r.material_code = ${remove}
+          `,
+        ),
+      },
     ];
 
     const unrecognizedUnits = usedUnits.filter((unit) => !conversionPlan.resultingUnits.has(unit));
@@ -960,6 +1022,36 @@ export class MaterialMergeService {
             .where(eq(outsourcingOrderItems.manufacturedMaterialCode, remove))
             .returning({ id: outsourcingOrderItems.id }),
       },
+      {
+        key: 'contractItems',
+        name: 'contract_items',
+        run: () =>
+          tx
+            .update(contractItems)
+            .set({ materialCode: keep })
+            .where(eq(contractItems.materialCode, remove))
+            .returning({ id: contractItems.id }),
+      },
+      {
+        key: 'offerItems',
+        name: 'offer_items',
+        run: () =>
+          tx
+            .update(offerItems)
+            .set({ materialCode: keep })
+            .where(eq(offerItems.materialCode, remove))
+            .returning({ id: offerItems.id }),
+      },
+      {
+        key: 'inquiryItems',
+        name: 'inquiry_items',
+        run: () =>
+          tx
+            .update(inquiryItems)
+            .set({ materialCode: keep })
+            .where(eq(inquiryItems.materialCode, remove))
+            .returning({ id: inquiryItems.id }),
+      },
     ];
 
     for (const target of simpleUpdates) {
@@ -1066,6 +1158,9 @@ export class MaterialMergeService {
       outsourcingOrders,
       requestForQuotations,
       supplierQuotations,
+      contractItemRefs,
+      offerItemRefs,
+      inquiryItemRefs,
     ] = await Promise.all([
       this.countSql(db, sql`SELECT count(*)::int AS count FROM material_unit_conversions WHERE material_code = ${remove}`),
       this.countSql(
@@ -1088,6 +1183,9 @@ export class MaterialMergeService {
       ),
       this.countSql(db, sql`SELECT count(*)::int AS count FROM request_for_quotation_items WHERE material_code = ${remove}`),
       this.countSql(db, sql`SELECT count(*)::int AS count FROM supplier_quotation_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM contract_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM offer_items WHERE material_code = ${remove}`),
+      this.countSql(db, sql`SELECT count(*)::int AS count FROM inquiry_items WHERE material_code = ${remove}`),
     ]);
 
     return [
@@ -1103,6 +1201,9 @@ export class MaterialMergeService {
       { key: 'outsourcingOrders', count: outsourcingOrders },
       { key: 'requestForQuotations', count: requestForQuotations },
       { key: 'supplierQuotations', count: supplierQuotations },
+      { key: 'contractItems', count: contractItemRefs },
+      { key: 'offerItems', count: offerItemRefs },
+      { key: 'inquiryItems', count: inquiryItemRefs },
     ];
   }
 

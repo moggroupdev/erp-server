@@ -1,11 +1,12 @@
 import { relations, sql } from 'drizzle-orm';
 import { pgTable, uuid, text, timestamp, integer, index, foreignKey, check, unique } from 'drizzle-orm/pg-core';
-import { createdAt, numeric, nonNegativeQuantityCheck, positiveQuantityCheck } from './common';
+import { createdAt, lineItemTypeEnum, numeric, nonNegativeQuantityCheck, positiveQuantityCheck } from './common';
 import { users } from './users';
 import { suppliers } from './suppliers';
 import { contractItems } from './contracts';
 import { productUnits } from './product-units';
 import { supplierInvoices } from './supplier-invoices';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 export const productPurchaseOrders = pgTable(
   'product_purchase_orders',
@@ -41,6 +42,8 @@ export const productPurchaseOrderItems = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     productPurchaseOrderId: uuid('product_purchase_order_id').notNull(),
     contractItemId: uuid('contract_item_id').notNull(),
+    // Discriminator for composite FK to contract_items(id, item_type); always 'product'
+    contractItemType: lineItemTypeEnum('contract_item_type').notNull().default(LINE_ITEM_TYPES.PRODUCT),
     quantityOrdered: integer('quantity_ordered').notNull(),
     unitPrice: numeric('unit_price').notNull(),
     notes: text('notes'),
@@ -52,13 +55,14 @@ export const productPurchaseOrderItems = pgTable(
       foreignColumns: [productPurchaseOrders.id],
     }),
     foreignKey({
-      name: 'ppoi_contract_item_id_fk',
-      columns: [table.contractItemId],
-      foreignColumns: [contractItems.id],
+      name: 'ppoi_contract_item_fk',
+      columns: [table.contractItemId, table.contractItemType],
+      foreignColumns: [contractItems.id, contractItems.itemType],
     }),
     index('ppoi_ppo_id_idx').on(table.productPurchaseOrderId),
     index('ppoi_contract_item_id_idx').on(table.contractItemId),
     unique('ppoi_ppo_contract_item_unique').on(table.productPurchaseOrderId, table.contractItemId),
+    check('ppoi_contract_item_type_product', sql`${table.contractItemType} = 'product'`),
     check('ppoi_quantity_ordered_positive', sql`${table.quantityOrdered} > 0`),
     positiveQuantityCheck('ppoi_unit_price_positive', table.unitPrice),
   ],

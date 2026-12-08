@@ -1,6 +1,6 @@
-import { relations } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index } from 'drizzle-orm/pg-core';
-import { createdAt } from './common';
+import { relations, sql } from 'drizzle-orm';
+import { pgTable, uuid, text, timestamp, index, foreignKey, check } from 'drizzle-orm/pg-core';
+import { createdAt, lineItemTypeEnum } from './common';
 import { users } from './users';
 import { contractItems } from './contracts';
 import { productionPlanItems } from './production-plans';
@@ -9,6 +9,7 @@ import { installationItems } from './installations';
 import { customerReceptionItems } from './customer-receptions';
 import { productPurchaseReceiptItems } from './purchasing-products';
 import { maintenanceOrderItems } from './maintenance-orders';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 export const productUnits = pgTable(
   'product_units',
@@ -16,9 +17,9 @@ export const productUnits = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     serialNumber: text('serial_number').notNull().unique(),
     supplierSerialNumber: text('supplier_serial_number').unique(), // For the imported products
-    contractItemId: uuid('contract_item_id')
-      .notNull()
-      .references(() => contractItems.id),
+    contractItemId: uuid('contract_item_id').notNull(),
+    // Discriminator for composite FK to contract_items(id, item_type); always 'product'
+    contractItemType: lineItemTypeEnum('contract_item_type').notNull().default(LINE_ITEM_TYPES.PRODUCT),
     // @CACHING_APP_SYNCED - Unit lifecycle timestamps derived from workflow child tables
     producedAt: timestamp('produced_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the last production_plan_items row for this unit has completed_at
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
@@ -33,6 +34,12 @@ export const productUnits = pgTable(
       .references(() => users.id),
   },
   (table) => [
+    foreignKey({
+      name: 'pu_contract_item_fk',
+      columns: [table.contractItemId, table.contractItemType],
+      foreignColumns: [contractItems.id, contractItems.itemType],
+    }),
+    check('pu_contract_item_type_product', sql`${table.contractItemType} = 'product'`),
     index('product_units_contract_item_id_idx').on(table.contractItemId),
     index('product_units_created_at_idx').on(table.createdAt),
     index('product_units_produced_at_idx').on(table.producedAt),

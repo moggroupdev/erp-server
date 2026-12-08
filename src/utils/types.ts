@@ -1,5 +1,6 @@
 import {
   INVENTORY_TRANSACTION_TYPE_VALUES,
+  LINE_ITEM_TYPE_VALUES,
   LOGIN_STATUS_VALUES,
   MATERIAL_TYPE_VALUES,
   MATERIAL_UNIT_VALUES,
@@ -78,6 +79,8 @@ export type OfferStatus = (typeof OFFER_STATUS_VALUES)[number];
 export type SupplierQuotationEmailStatus = (typeof SUPPLIER_QUOTATION_EMAIL_STATUS_VALUES)[number];
 
 export type InventoryTransactionType = (typeof INVENTORY_TRANSACTION_TYPE_VALUES)[number];
+
+export type LineItemType = (typeof LINE_ITEM_TYPE_VALUES)[number];
 
 export type ProductionSubDepartment = (typeof PRODUCTION_SUB_DEPARTMENT_VALUES)[number];
 

@@ -22,10 +22,10 @@ import { CreateInventoryTransactionFromMaterialPurchaseReceiptDto } from './dto/
  * and Postgres silently truncates identifiers past 63 chars, breaking deeper joins.
  * Contract for a production-plan source is loaded separately in getContractForUnit().
  *
- * Perf note: only one of these 5 source FKs is ever non-null (inv_tx_source_non_conflicting
- * check), but all 5 are still always joined here rather than checking which FK is set first.
+ * Perf note: only one of these 6 source FKs is ever non-null (inv_tx_source_non_conflicting
+ * check), but all 6 are still always joined here rather than checking which FK is set first.
  * A LEFT JOIN on a NULL FK is free (Postgres short-circuits, no index probe needed), whereas
- * "check first, then join" would add a second DB round-trip in the 4/5 cases that don't need it.
+ * "check first, then join" would add a second DB round-trip in the 5/6 cases that don't need it.
  * All join columns here are indexed (see inv_tx_*_idx), so the one real join is also cheap.
  */
 const TRANSACTION_SOURCE_RELATIONS = {
@@ -43,6 +43,7 @@ const TRANSACTION_SOURCE_RELATIONS = {
   },
   outsourcingOrder: { columns: { id: true, code: true } },
   maintenanceOrder: { columns: { id: true, code: true } },
+  contract: { columns: { id: true, code: true } },
 } as const;
 
 type UnitConversion = { unit: MaterialUnit; conversionFactorToBase: number };

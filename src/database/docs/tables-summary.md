@@ -77,6 +77,7 @@ Auto-generated on `INSERT` when `code` is null (see [`triggers.sql`](../sql/trig
 | supplier_quotation_emails                         | uuid        | —     | NO                          | YES       | YES (NOT NULL)                 |
 | deliveries                                        | uuid        | DEL   | cancelledAt field           | YES       | YES (NOT NULL)                 |
 | delivery_items                                    | uuid        | —     | NO                          | NO        | NO                             |
+| delivery_material_items                           | uuid        | —     | NO                          | NO        | NO                             |
 | trips                                             | uuid        | TRP   | cancelledAt field           | YES       | YES (NOT NULL)                 |
 | installations                                     | uuid        | INS   | cancelledAt field           | YES       | YES (NOT NULL)                 |
 | installation_items                                | uuid        | —     | NO                          | NO        | NO                             |

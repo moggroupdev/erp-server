@@ -41,7 +41,7 @@ Set from canonical source on INSERT; immutable unless driving FK changes.
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `contracts.customer_id`                                 | Copy `inquiries.customer_id` when `inquiry_id` is set; entered directly when `inquiry_id` is null. When `delivery_address_id` is set, it must belong to that customer |
 | `maintenance_orders.customer_id`                        | From `customer_address_id` or service agreement address when `service_contract`                     |
-| `*_items.product_code` (inquiry/offer/preview/contract) | Copy `product_dimensions.product_code` for `product_dimension_id`                                   |
+| `*_items.product_code` (inquiry/offer/preview/contract) | Copy `product_dimensions.product_code` for `product_dimension_id` when `item_type = product`; null on material lines (preview stays product-only) |
 | `supplier_invoices.supplier_id`                         | Copy from linked order's `supplier_id` (`material_purchase_orders`, `product_purchase_orders`, or `outsourcing_orders`); must match parent |
 
 On contract review creation: when `offer_id` is set, copy `offers.discount_pct` to `contracts.discount_pct` (`@APP_CHECKED`, not snapshot).
@@ -103,10 +103,11 @@ Skip when DB already enforces (checks, partial unique indexes, deferred triggers
 
 ### Inventory (`inventory_transactions` / `inventory_transaction_items`)
 
-All sources live on the header — one source event per transaction; items only carry material, selected unit, quantity, and price. Source exclusivity and source-vs-`transaction_type` matching are DB checks (`inv_tx_source_non_conflicting`, `inv_tx_receipt_source_type_match`, `inv_tx_issue_source_type_match`), so `return` transactions can carry no source at all.
+All sources live on the header — one source event per transaction; items only carry material, selected unit, quantity, and price. Source exclusivity and source-vs-`transaction_type` matching are DB checks (`inv_tx_source_non_conflicting`, `inv_tx_receipt_source_type_match`, `inv_tx_issue_source_type_match`, `inv_tx_contract_source_type_match`), so unscoped `return` transactions can carry no source at all.
 
 - A production issue is scoped to one `production_plan_item_id` (one unit + stage) per transaction
-- Each item's `material_code` must belong to the header source (e.g. a line of the linked purchase receipt, a `maintenance_order_materials` row of the linked maintenance order, or the plan item's product BOM)
+- Contract-sourced stock movements use `contract_id` with `transaction_type` in (`issue`, `return`) only (`inv_tx_contract_source_type_match`)
+- Each item's `material_code` must belong to the header source (e.g. a line of the linked purchase receipt, a `maintenance_order_materials` row of the linked maintenance order, the plan item's product BOM, or an active material line on the linked contract)
 - `unit_of_measurement_selected` (`@APP_CHECKED`): required; must be the material's base `unit_of_measurement` or one of its `material_unit_conversions`; `quantity` / `unit_price` are in this unit. Syncing into `materials.quantity` (always base-unit) requires converting each line to the material's base unit
 - Material purchase receipt → inventory receipt (`transaction_type = 'receipt'`, `material_purchase_receipt_id` set):
   - Via `POST /inventory-transactions/from-material-purchase-receipt/:receiptId` with permission `add_inventory_transaction`
@@ -115,6 +116,11 @@ All sources live on the header — one source event per transaction; items only 
   - Items are projected from receipt lines with `quantity_received > 0`; `unit_price` is copied from the MPO line and converted into the receipt line's unit (not client-writable)
   - Does **not** update `materials.quantity` / `materials.unit_price` yet (see deferred note under Caching)
   - Posted MPO line correction may rewrite that inventory item's `material_code`, selected unit, quantity, and converted `unit_price` (see Purchasing → posted line correction)
+- Contract issue / return (schema ready; create endpoints not built yet):
+  - Contract must be open (not cancelled or completed)
+  - Issued material must have an active (`cancelled_at IS NULL`) material line on that contract
+  - Net issued per `(contract_id, material_code)` in base units = sum(issue) − sum(return); cannot exceed the active line's ordered quantity converted to base; a return cannot take net issued below the quantity already on non-cancelled `delivery_material_items` (also converted to base)
+  - Stock/costing sync into `materials.quantity` / `materials.unit_price` stays deferred (same as receipt sync)
 
 ### Warehouse (legacy issue permits)
 
@@ -286,24 +292,36 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - `roles.department_id` — when set, user's `department_id` must match on role assignment
 - Role hard delete (`DELETE /roles/:id`, `delete_role`) — allowed only when no `users.role_id` points at the role, including soft-deleted users; deletes `permissions` rows for that role in the same transaction. `GET /roles/:id` returns `assignedUserCount` with that same unfiltered count
 
+### Sales line shape (`inquiry_items` / `offer_items` / `contract_items`)
+
+- `item_type` is `product` or `material` (DB enum `line_item_type`). Exclusive-or shape is DB-checked: product lines require `product_dimension_id` + `product_code` with material columns null; material lines require `material_code` + `unit_of_measurement_selected` with product columns null
+- `quantity` is numeric. Product lines must be whole numbers (DB check `quantity = trunc(quantity)` plus service). Material lines may be decimal
+- Material `unit_of_measurement_selected` (`@APP_CHECKED`): must be the material's base unit or one of its conversions; quantity and price are stored in that entered unit
+- One material per parent: unique `(inquiry_id|offer_id, material_code)`; on contracts a partial unique index allows one active (`cancelled_at IS NULL`) material line per `(contract_id, material_code)`
+- `preview_items` stays product-only
+- Any non-deleted material may be sold. Offer/contract `discount_pct` applies to material lines the same as product lines
+- Product units and product purchase order items use a composite FK to `contract_items(id, item_type)` with a constant `contract_item_type = 'product'` discriminator so they cannot point at a material line
+
 ### Contract reviews
 
 **Important (temporary):** Legacy create currently allows missing per-line `unit_price` (and a null `total_amount` when any active line is unpriced) and never records `delivery_address_id`. That is a paper-backfill concession so incomplete historical contract reviews can still be entered. It is **not** the long-term model: ERP-native create must require `unit_price` (`@APP_CHECKED`), and reporting/invoicing that sums `contracts.total_amount` must treat null as "not priced", not zero. Revisit once legacy capture is done or prices/addresses are backfilled — do not copy these relaxations onto ERP-native flows.
 
 - Contract review reads: `GET /contracts` and `GET /contracts/:id` require `read_contracts`. List keyword search covers code, legacy number, legacy work order number, and notes. `status` is `open` (no `completed_at` and no `cancelled_at`), `completed`, or `cancelled`
-- Legacy create: `POST /contracts/legacy` requires `add_legacy_contract`. It omits `inquiry_id`, `preview_id`, `offer_id`, `discount_pct`, and `delivery_address_id` (always stored null; not recorded). `legacy_number` and `legacy_work_order_number` are required and unique. `created_at`, `started_at`, and `delivery_time` are client dates with order `created_at <= started_at <= delivery_time`. Each line stores `product_code` from its dimension, and inserts one `product_units` row per quantity. `unit_price` is optional per line (temporary; see note above). `total_amount` is the sum of active line amounts, or null when any active line has no `unit_price`
-- Legacy update: `PATCH /contracts/legacy/:id` requires `update_legacy_contract`. Allowed only for an open legacy contract review (`legacy_number` set, no `inquiry_id`, not cancelled or completed). Same header/line/unit rules as create. `code`, `created_by`, inquiry/preview/offer, discount, and delivery address stay unchanged. Optional `id` on each update item and unit matches a kept row; omitted ids insert. Unchanged kept rows are left in place. Serial swaps on this contract temp-write then apply finals so unique indexes are not hit. 409 if a removed unit is referenced by a production plan, delivery, installation, customer reception, product purchase receipt, or maintenance order; if a removed line is referenced by a material requisition allocation or product purchase order; or if `product_dimension_id` would change on a line that has any of those links
-- Legacy create step checks (`add_legacy_contract`, no writes): `POST /contracts/legacy/validate-contract` (customer, date order, unique legacy numbers), `POST /contracts/legacy/validate-items` (dimensions exist; products not deleted), `POST /contracts/legacy/validate-units` (unit/quantity rules, serial uniqueness in payload and against `product_units`)
+- Legacy create: `POST /contracts/legacy` requires `add_legacy_contract`. It omits `inquiry_id`, `preview_id`, `offer_id`, `discount_pct`, and `delivery_address_id` (always stored null; not recorded). `legacy_number` and `legacy_work_order_number` are required and unique. `created_at`, `started_at`, and `delivery_time` are client dates with order `created_at <= started_at <= delivery_time`. Product lines store `product_code` from the dimension and insert one `product_units` row per quantity. Material lines store `material_code` + selected unit and create no units. `unit_price` is optional per line (temporary; see note above). `total_amount` is the sum of active line amounts, or null when any active line has no `unit_price`
+- Legacy update: `PATCH /contracts/legacy/:id` requires `update_legacy_contract`. Allowed only for an open legacy contract review (`legacy_number` set, no `inquiry_id`, not cancelled or completed). Same header/line/unit rules as create. Line `item_type` cannot change in place. `code`, `created_by`, inquiry/preview/offer, discount, and delivery address stay unchanged. Optional `id` on each update item and unit matches a kept row; omitted ids insert. Unchanged kept rows are left in place. Serial swaps on this contract temp-write then apply finals so unique indexes are not hit. 409 if a removed unit is referenced by a production plan, delivery, installation, customer reception, product purchase receipt, or maintenance order; if a removed line is referenced by a material requisition allocation, product purchase order, or `delivery_material_items`; if `product_dimension_id` / material identity would change on a line that has any of those links; or if removing / reducing a material line would go below net issued for that contract and material
+- Legacy create step checks (`add_legacy_contract`, no writes): `POST /contracts/legacy/validate-contract` (customer, date order, unique legacy numbers), `POST /contracts/legacy/validate-items` (dimensions/materials exist and not deleted; material units valid; no duplicate materials), `POST /contracts/legacy/validate-units` (product unit/quantity rules, serial uniqueness in payload and against `product_units`; material lines skip serials)
 - Legacy update step checks (`update_legacy_contract`, no writes): `POST /contracts/legacy/:id/validate-contract`, `POST /contracts/legacy/:id/validate-items`, and `POST /contracts/legacy/:id/validate-units` use the same rules; header and units uniqueness excludes that contract
 - `contracts.inquiry_id` — required on normal create once the contracts service exists. Null only for legacy contract reviews
 - `contracts.legacy_number` / `contracts.legacy_work_order_number` — optional paper identifiers; unique when present; null or non-blank (DB-checked). Null on ERP-native contract reviews
 - `contracts.delivery_address_id` — when set, must belong to `contracts.customer_id`. Null means fulfillment at the factory on ERP-native contract reviews; on legacy (`legacy_number` set) it is never recorded
 - `contract_items.unit_price` (`@APP_CHECKED`) — required on ERP-native contract reviews; nullable on legacy
 - `contracts.discount_pct` — when `offer_id` set, must match `offers.discount_pct`; when null offer, set on create with role cap
+- Completion (future service): every active product unit received **and** every active material line has delivered quantity ≥ ordered. Net issued must always be ≥ delivered for each material
 
 ### Deliveries & installations
 
 - `delivery_items.product_unit_id` / `installation_items.product_unit_id` — unit must belong to parent `contract_id`
+- `delivery_material_items` (`@APP_CHECKED`): `contract_item_id` must be a material line on the parent delivery's `contract_id`; quantity is in the contract line's `unit_of_measurement_selected` (no separate unit column); cumulative quantity across non-cancelled deliveries for that line is capped by net issued for the contract and material (issue − return, base units). Completing a delivery does **not** create the inventory issue
 - Site address from `contracts.delivery_address_id` when set (not stored on delivery/installation). Null means fulfillment at the factory on ERP-native contract reviews; on legacy it is not recorded
 
 ### Customer receptions

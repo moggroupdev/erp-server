@@ -7,9 +7,14 @@ import {
   customerReceptionItems,
   customers,
   deliveryItems,
+  deliveryMaterialItems,
   installationItems,
+  inventoryTransactionItems,
+  inventoryTransactions,
   maintenanceOrderItems,
   materialPurchaseRequisitionItemContractItems,
+  materialUnitConversions,
+  materials,
   productDimensions,
   productionPlanItems,
   productPurchaseOrderItems,
@@ -17,10 +22,12 @@ import {
   productUnits,
   products,
 } from 'src/database/schema';
-import { PRODUCT_SOURCE_TYPES } from 'src/utils/constants';
+import { INVENTORY_TRANSACTION_TYPES, LINE_ITEM_TYPES, PRODUCT_SOURCE_TYPES } from 'src/utils/constants';
+import { resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import { translate } from 'src/utils/i18n/translate';
+import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
-import { type QueryParams, type User } from 'src/utils/types';
+import { type LineItemType, type MaterialUnit, type QueryParams, type User } from 'src/utils/types';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { CreateLegacyContractItemDto } from './dto/create-legacy-contract-item.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
@@ -69,11 +76,26 @@ function legacyTotalAmount(items: { quantity: number; unitPrice: number | null }
   }, 0);
 }
 
+function isProductLine(item: { itemType: LineItemType }) {
+  return item.itemType === LINE_ITEM_TYPES.PRODUCT;
+}
+
+function isMaterialLine(item: { itemType: LineItemType }) {
+  return item.itemType === LINE_ITEM_TYPES.MATERIAL;
+}
+
+function lineLabel(item: { productCode?: string | null; materialCode?: string | null; title?: string | null; id?: string }) {
+  return item.productCode || item.materialCode || item.title || item.id || 'line';
+}
+
+type UnitConversion = { unit: MaterialUnit; conversionFactorToBase: number };
+
 @Injectable()
 export class ContractsService {
   constructor(
     @Inject(DRIZZLE) private db: DrizzleDB,
     private queryBuilderService: QueryBuilderService,
+    private materialUnitValidationService: MaterialUnitValidationService,
   ) {}
 
   public async list(queryParams: QueryParams) {
@@ -119,6 +141,7 @@ export class ContractsService {
             productDimension: {
               columns: { id: true, length: true, depth: true, diameter: true, height: true },
             },
+            material: { columns: { code: true, title: true, unitOfMeasurement: true } },
             productUnits: {
               columns: {
                 id: true,
@@ -150,14 +173,20 @@ export class ContractsService {
       discountPct: toNullableNumber(contract.discountPct),
       items: contract.items.map((item) => ({
         ...item,
+        quantity: toNumber(item.quantity),
         unitPrice: toNullableNumber(item.unitPrice),
-        productDimension: {
-          ...item.productDimension,
-          length: toNullableNumber(item.productDimension.length),
-          depth: toNullableNumber(item.productDimension.depth),
-          diameter: toNullableNumber(item.productDimension.diameter),
-          height: toNumber(item.productDimension.height),
-        },
+        product: item.product ?? null,
+        productDimension: item.productDimension
+          ? {
+              ...item.productDimension,
+              length: toNullableNumber(item.productDimension.length),
+              depth: toNullableNumber(item.productDimension.depth),
+              diameter: toNullableNumber(item.productDimension.diameter),
+              height: toNumber(item.productDimension.height),
+            }
+          : null,
+        material: item.material ?? null,
+        productUnits: item.productUnits ?? [],
       })),
     };
   }
@@ -169,7 +198,7 @@ export class ContractsService {
   }
 
   public async validateLegacyItems(dto: ValidateLegacyContractItemsDto) {
-    await this.loadLegacyItemProducts(dto.items.map((item) => item.productDimensionId));
+    await this.assertLegacyItemCatalog(dto.items);
     return { ok: true as const };
   }
 
@@ -182,7 +211,8 @@ export class ContractsService {
 
   public async createLegacy(dto: CreateLegacyContractDto, user: User) {
     await this.assertLegacyContractHeader(dto);
-    const { dimensionById, productByCode, serials, supplierSerials } = await this.assertLegacyContractItems(dto.items);
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
+      await this.assertLegacyContractItems(dto.items);
     await this.assertSerialsAvailable(serials, supplierSerials);
 
     const totalAmount = legacyTotalAmount(dto.items);
@@ -205,7 +235,32 @@ export class ContractsService {
         .returning();
 
       for (const item of dto.items) {
-        const dimension = dimensionById.get(item.productDimensionId);
+        if (isMaterialLine(item)) {
+          const material = materialByCode.get(item.materialCode!);
+          if (!material) {
+            throw new NotFoundException(
+              translate(
+                `Material ${item.materialCode} does not exist.`,
+                `المادة ${item.materialCode} غير موجودة.`,
+              ),
+            );
+          }
+
+          await tx.insert(contractItems).values({
+            contractId: contract.id,
+            itemType: LINE_ITEM_TYPES.MATERIAL,
+            materialCode: item.materialCode!,
+            unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+            title: item.title ?? null,
+            notes: item.notes ?? null,
+            unitPrice: item.unitPrice ?? null,
+            quantity: item.quantity,
+            createdBy: user.id,
+          });
+          continue;
+        }
+
+        const dimension = dimensionById.get(item.productDimensionId!);
         if (!dimension) {
           throw new NotFoundException(
             translate(
@@ -216,12 +271,14 @@ export class ContractsService {
         }
         const product = productByCode.get(dimension.productCode);
         const imported = product?.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
+        const units = item.units ?? [];
 
         const [insertedItem] = await tx
           .insert(contractItems)
           .values({
             contractId: contract.id,
-            productDimensionId: item.productDimensionId,
+            itemType: LINE_ITEM_TYPES.PRODUCT,
+            productDimensionId: item.productDimensionId!,
             productCode: dimension.productCode,
             title: item.title ?? null,
             notes: item.notes ?? null,
@@ -232,10 +289,11 @@ export class ContractsService {
           .returning();
 
         await tx.insert(productUnits).values(
-          item.units.map((unit) => ({
+          units.map((unit) => ({
             serialNumber: unit.serialNumber,
             supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
             contractItemId: insertedItem.id,
+            contractItemType: LINE_ITEM_TYPES.PRODUCT,
             producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
             createdBy: user.id,
           })),
@@ -249,7 +307,8 @@ export class ContractsService {
   public async updateLegacy(id: string, dto: UpdateLegacyContractDto, user: User) {
     const existing = await this.loadOpenLegacyForUpdate(id);
     await this.assertLegacyContractHeader(dto, id);
-    const { dimensionById, productByCode, serials, supplierSerials } = await this.assertLegacyContractItems(dto.items);
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
+      await this.assertLegacyContractItems(dto.items);
     await this.assertSerialsAvailable(serials, supplierSerials, id);
 
     const existingItems = existing.items.filter((item) => item.cancelledAt == null);
@@ -269,12 +328,23 @@ export class ContractsService {
         );
       }
 
+      if (existingItem.itemType !== item.itemType) {
+        throw new BadRequestException(
+          translate(
+            `Contract review line ${item.id} cannot change item type.`,
+            `لا يمكن تغيير نوع بند مراجعة العقد ${item.id}.`,
+          ),
+        );
+      }
+
+      if (!isProductLine(item)) continue;
+
       const existingUnits = existingItem.productUnits.filter((unit) => unit.cancelledAt == null);
       const existingUnitById = new Map(existingUnits.map((unit) => [unit.id, unit]));
-      const payloadUnitIds = item.units.map((unit) => unit.id).filter((unitId): unitId is string => !!unitId);
+      const payloadUnitIds = (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId);
       this.assertUniqueIds(payloadUnitIds, 'unit');
 
-      for (const unit of item.units) {
+      for (const unit of item.units ?? []) {
         if (!unit.id) continue;
         if (!existingUnitById.has(unit.id)) {
           throw new BadRequestException(
@@ -295,7 +365,9 @@ export class ContractsService {
         .map((unit) => ({ ...unit, itemId: item.id, productCode: item.productCode })),
     );
     const keptUnitIds = new Set(
-      dto.items.flatMap((item) => item.units.map((unit) => unit.id).filter((unitId): unitId is string => !!unitId)),
+      dto.items.flatMap((item) =>
+        (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId),
+      ),
     );
     const removedUnits = existingActiveUnits.filter((unit) => !keptUnitIds.has(unit.id));
     const cancelledUnitsOnRemovedItems = removedItems.flatMap((item) => {
@@ -307,6 +379,7 @@ export class ContractsService {
     const unitsToDelete = [...removedUnits, ...cancelledUnitsOnRemovedItems];
 
     await this.assertLegacyUpdateUnblocked({
+      contractId: id,
       dto,
       existingItemById,
       removedItems,
@@ -326,15 +399,15 @@ export class ContractsService {
       }[] = [];
 
       for (const item of dto.items) {
-        if (!item.id) continue;
+        if (!item.id || !isProductLine(item)) continue;
         const existingItem = existingItemById.get(item.id)!;
         const existingUnits = existingItem.productUnits.filter((unit) => unit.cancelledAt == null);
         const existingUnitById = new Map(existingUnits.map((unit) => [unit.id, unit]));
-        const dimension = dimensionById.get(item.productDimensionId)!;
+        const dimension = dimensionById.get(item.productDimensionId!)!;
         const product = productByCode.get(dimension.productCode);
         const imported = product?.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
 
-        for (const unit of item.units) {
+        for (const unit of item.units ?? []) {
           if (!unit.id) continue;
           const existingUnit = existingUnitById.get(unit.id)!;
           const nextSupplier = imported ? unit.supplierSerialNumber : null;
@@ -386,7 +459,60 @@ export class ContractsService {
       }
 
       for (const item of dto.items) {
-        const dimension = dimensionById.get(item.productDimensionId);
+        if (isMaterialLine(item)) {
+          const material = materialByCode.get(item.materialCode!);
+          if (!material) {
+            throw new NotFoundException(
+              translate(
+                `Material ${item.materialCode} does not exist.`,
+                `المادة ${item.materialCode} غير موجودة.`,
+              ),
+            );
+          }
+
+          if (item.id) {
+            const existingItem = existingItemById.get(item.id)!;
+            const nextTitle = item.title ?? null;
+            const nextNotes = item.notes ?? null;
+            const nextPrice = item.unitPrice ?? null;
+            const changed =
+              existingItem.materialCode !== item.materialCode ||
+              existingItem.unitOfMeasurementSelected !== item.unitOfMeasurementSelected ||
+              (existingItem.title ?? null) !== nextTitle ||
+              (existingItem.notes ?? null) !== nextNotes ||
+              toNullableNumber(existingItem.unitPrice) !== nextPrice ||
+              toNumber(existingItem.quantity) !== item.quantity;
+            if (changed) {
+              await tx
+                .update(contractItems)
+                .set({
+                  materialCode: item.materialCode!,
+                  unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+                  title: nextTitle,
+                  notes: nextNotes,
+                  unitPrice: nextPrice,
+                  quantity: item.quantity,
+                })
+                .where(eq(contractItems.id, item.id));
+            }
+            continue;
+          }
+
+          await tx.insert(contractItems).values({
+            contractId: existing.id,
+            itemType: LINE_ITEM_TYPES.MATERIAL,
+            materialCode: item.materialCode!,
+            unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+            title: item.title ?? null,
+            notes: item.notes ?? null,
+            unitPrice: item.unitPrice ?? null,
+            quantity: item.quantity,
+            createdBy: user.id,
+          });
+          continue;
+        }
+
+        const dimension = dimensionById.get(item.productDimensionId!);
         if (!dimension) {
           throw new NotFoundException(
             translate(
@@ -397,6 +523,7 @@ export class ContractsService {
         }
         const product = productByCode.get(dimension.productCode);
         const imported = product?.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
+        const units = item.units ?? [];
 
         if (item.id) {
           const existingItem = existingItemById.get(item.id)!;
@@ -409,12 +536,12 @@ export class ContractsService {
             (existingItem.title ?? null) !== nextTitle ||
             (existingItem.notes ?? null) !== nextNotes ||
             toNullableNumber(existingItem.unitPrice) !== nextPrice ||
-            existingItem.quantity !== item.quantity;
+            toNumber(existingItem.quantity) !== item.quantity;
           if (changed) {
             await tx
               .update(contractItems)
               .set({
-                productDimensionId: item.productDimensionId,
+                productDimensionId: item.productDimensionId!,
                 productCode: dimension.productCode,
                 title: nextTitle,
                 notes: nextNotes,
@@ -424,13 +551,14 @@ export class ContractsService {
               .where(eq(contractItems.id, item.id));
           }
 
-          const newUnits = item.units.filter((unit) => !unit.id);
+          const newUnits = units.filter((unit) => !unit.id);
           if (newUnits.length > 0) {
             await tx.insert(productUnits).values(
               newUnits.map((unit) => ({
                 serialNumber: unit.serialNumber,
                 supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
                 contractItemId: item.id!,
+                contractItemType: LINE_ITEM_TYPES.PRODUCT,
                 producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
                 createdBy: user.id,
               })),
@@ -443,7 +571,8 @@ export class ContractsService {
           .insert(contractItems)
           .values({
             contractId: existing.id,
-            productDimensionId: item.productDimensionId,
+            itemType: LINE_ITEM_TYPES.PRODUCT,
+            productDimensionId: item.productDimensionId!,
             productCode: dimension.productCode,
             title: item.title ?? null,
             notes: item.notes ?? null,
@@ -454,10 +583,11 @@ export class ContractsService {
           .returning();
 
         await tx.insert(productUnits).values(
-          item.units.map((unit) => ({
+          units.map((unit) => ({
             serialNumber: unit.serialNumber,
             supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
             contractItemId: insertedItem.id,
+            contractItemType: LINE_ITEM_TYPES.PRODUCT,
             producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
             createdBy: user.id,
           })),
@@ -553,6 +683,10 @@ export class ContractsService {
 
   private async loadLegacyItemProducts(dimensionIdsInput: string[]) {
     const dimensionIds = [...new Set(dimensionIdsInput)];
+    if (dimensionIds.length === 0) {
+      return { dimensionById: new Map<string, { id: string; productCode: string }>(), productByCode: new Map() };
+    }
+
     const dimensions = await this.db.query.productDimensions.findMany({
       where: inArray(productDimensions.id, dimensionIds),
       columns: { id: true, productCode: true },
@@ -592,17 +726,142 @@ export class ContractsService {
     return { dimensionById, productByCode };
   }
 
-  private async assertLegacyContractItems(items: CreateLegacyContractItemDto[] | UpdateLegacyContractItemDto[]) {
-    const { dimensionById, productByCode } = await this.loadLegacyItemProducts(
-      items.map((item) => item.productDimensionId),
+  private async loadLegacyItemMaterials(materialCodesInput: string[]) {
+    const materialCodes = [...new Set(materialCodesInput)];
+    if (materialCodes.length === 0) {
+      return new Map<
+        string,
+        { code: string; unitOfMeasurement: MaterialUnit; unitConversions: UnitConversion[] }
+      >();
+    }
+
+    const rows = await this.db.query.materials.findMany({
+      where: inArray(materials.code, materialCodes),
+      columns: { code: true, unitOfMeasurement: true, deletedAt: true },
+      with: {
+        unitConversions: { columns: { unit: true, conversionFactorToBase: true } },
+      },
+    });
+    const materialByCode = new Map(
+      rows.map((row) => [
+        row.code,
+        {
+          code: row.code,
+          unitOfMeasurement: row.unitOfMeasurement as MaterialUnit,
+          deletedAt: row.deletedAt,
+          unitConversions: (row.unitConversions ?? []).map((conversion) => ({
+            unit: conversion.unit as MaterialUnit,
+            conversionFactorToBase: Number(conversion.conversionFactorToBase),
+          })),
+        },
+      ]),
     );
+
+    for (const code of materialCodes) {
+      const material = materialByCode.get(code);
+      if (!material) {
+        throw new NotFoundException(translate(`Material ${code} does not exist.`, `المادة ${code} غير موجودة.`));
+      }
+      if (material.deletedAt) {
+        throw new BadRequestException(translate(`Material ${code} is deleted.`, `المادة ${code} محذوفة.`));
+      }
+    }
+
+    return new Map(
+      [...materialByCode.entries()].map(([code, material]) => [
+        code,
+        {
+          code: material.code,
+          unitOfMeasurement: material.unitOfMeasurement,
+          unitConversions: material.unitConversions,
+        },
+      ]),
+    );
+  }
+
+  private async assertLegacyItemCatalog(
+    items: {
+      itemType: LineItemType;
+      productDimensionId?: string;
+      materialCode?: string;
+      unitOfMeasurementSelected?: MaterialUnit;
+    }[],
+  ) {
+    const productDimensionIds = items
+      .filter(isProductLine)
+      .map((item) => item.productDimensionId!)
+      .filter(Boolean);
+    const materialItems = items
+      .filter(isMaterialLine)
+      .map((item) => ({
+        materialCode: item.materialCode!,
+        unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+      }))
+      .filter((item) => item.materialCode);
+
+    await this.loadLegacyItemProducts(productDimensionIds);
+    if (materialItems.length > 0) {
+      const missingUnit = materialItems.find((item) => !item.unitOfMeasurementSelected);
+      if (missingUnit) {
+        throw new BadRequestException(
+          translate(
+            `Material ${missingUnit.materialCode} requires a unit of measurement.`,
+            `المادة ${missingUnit.materialCode} تتطلب وحدة قياس.`,
+          ),
+        );
+      }
+      await this.materialUnitValidationService.assertValidSelectedUnits(materialItems);
+    }
+
+    const materialCodes = materialItems.map((item) => item.materialCode);
+    const repeatedMaterial = firstDuplicate(materialCodes);
+    if (repeatedMaterial) {
+      throw new BadRequestException(
+        translate(
+          `Material ${repeatedMaterial} is repeated in this contract review.`,
+          `المادة ${repeatedMaterial} مكررة في مراجعة العقد هذه.`,
+        ),
+      );
+    }
+  }
+
+  private async assertLegacyContractItems(items: CreateLegacyContractItemDto[] | UpdateLegacyContractItemDto[]) {
+    await this.assertLegacyItemCatalog(items);
+
+    const productItems = items.filter(isProductLine);
+    const materialItems = items.filter(isMaterialLine);
+
+    const { dimensionById, productByCode } = await this.loadLegacyItemProducts(
+      productItems.map((item) => item.productDimensionId!),
+    );
+    const materialByCode = await this.loadLegacyItemMaterials(materialItems.map((item) => item.materialCode!));
 
     const serials: string[] = [];
     const supplierSerials: string[] = [];
 
     items.forEach((item, index) => {
       const line = index + 1;
-      if (item.units.length !== item.quantity) {
+
+      if (isMaterialLine(item)) {
+        if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+          throw new BadRequestException(
+            translate(`Line ${line} quantity must be positive.`, `كمية البند ${line} يجب أن تكون موجبة.`),
+          );
+        }
+        return;
+      }
+
+      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
+        throw new BadRequestException(
+          translate(
+            `Line ${line} quantity must be a positive whole number.`,
+            `كمية البند ${line} يجب أن تكون عدداً صحيحاً موجباً.`,
+          ),
+        );
+      }
+
+      const units = item.units ?? [];
+      if (units.length !== item.quantity) {
         throw new BadRequestException(
           translate(
             `Line ${line} must include one product unit for each unit of quantity.`,
@@ -611,11 +870,11 @@ export class ContractsService {
         );
       }
 
-      const dimension = dimensionById.get(item.productDimensionId)!;
+      const dimension = dimensionById.get(item.productDimensionId!)!;
       const product = productByCode.get(dimension.productCode)!;
       const imported = product.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
 
-      for (const unit of item.units) {
+      for (const unit of units) {
         serials.push(unit.serialNumber);
         if (imported) {
           if (!unit.supplierSerialNumber) {
@@ -657,7 +916,7 @@ export class ContractsService {
       );
     }
 
-    return { dimensionById, productByCode, serials, supplierSerials };
+    return { dimensionById, productByCode, materialByCode, serials, supplierSerials };
   }
 
   private async assertSerialsAvailable(serials: string[], supplierSerials: string[], excludeContractId?: string) {
@@ -794,28 +1053,103 @@ export class ContractsService {
     );
   }
 
+  private async netIssuedByMaterial(contractId: string) {
+    const rows = await this.db
+      .select({
+        materialCode: inventoryTransactionItems.materialCode,
+        transactionType: inventoryTransactions.transactionType,
+        quantity: inventoryTransactionItems.quantity,
+        unitOfMeasurementSelected: inventoryTransactionItems.unitOfMeasurementSelected,
+        baseUnit: materials.unitOfMeasurement,
+      })
+      .from(inventoryTransactionItems)
+      .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
+      .innerJoin(materials, eq(inventoryTransactionItems.materialCode, materials.code))
+      .where(eq(inventoryTransactions.contractId, contractId));
+
+    if (rows.length === 0) return new Map<string, number>();
+
+    const codes = [...new Set(rows.map((row) => row.materialCode))];
+    const conversionRows = await this.db.query.materialUnitConversions.findMany({
+      where: inArray(materialUnitConversions.materialCode, codes),
+      columns: { materialCode: true, unit: true, conversionFactorToBase: true },
+    });
+
+    const conversionsByCode = new Map<string, UnitConversion[]>();
+    for (const row of conversionRows) {
+      const list = conversionsByCode.get(row.materialCode) ?? [];
+      list.push({
+        unit: row.unit as MaterialUnit,
+        conversionFactorToBase: Number(row.conversionFactorToBase),
+      });
+      conversionsByCode.set(row.materialCode, list);
+    }
+
+    const net = new Map<string, number>();
+    for (const row of rows) {
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        row.baseUnit as MaterialUnit,
+        conversionsByCode.get(row.materialCode) ?? [],
+      );
+      const baseQty = toBaseQuantity(Number(row.quantity), factor);
+      const signed =
+        row.transactionType === INVENTORY_TRANSACTION_TYPES.RETURN
+          ? -baseQty
+          : row.transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE
+            ? baseQty
+            : 0;
+      net.set(row.materialCode, (net.get(row.materialCode) ?? 0) + signed);
+    }
+    return net;
+  }
+
   private async assertLegacyUpdateUnblocked({
+    contractId,
     dto,
     existingItemById,
     removedItems,
     removedUnits,
   }: {
+    contractId: string;
     dto: UpdateLegacyContractDto;
     existingItemById: Map<
       string,
       {
         id: string;
-        productCode: string;
-        productDimensionId: string;
+        itemType: LineItemType;
+        productCode: string | null;
+        productDimensionId: string | null;
+        materialCode: string | null;
+        unitOfMeasurementSelected: MaterialUnit | null;
+        quantity: string | number;
         productUnits: { id: string; serialNumber: string; cancelledAt: Date | null }[];
       }
     >;
-    removedItems: { id: string; productCode: string }[];
+    removedItems: {
+      id: string;
+      itemType: LineItemType;
+      productCode: string | null;
+      materialCode: string | null;
+    }[];
     removedUnits: { id: string; serialNumber: string; itemId: string }[];
   }) {
     const removedUnitIds = removedUnits.map((unit) => unit.id);
     const dimensionChangeItemIds = dto.items
-      .filter((item) => item.id && existingItemById.get(item.id)?.productDimensionId !== item.productDimensionId)
+      .filter(
+        (item) =>
+          item.id &&
+          isProductLine(item) &&
+          existingItemById.get(item.id)?.productDimensionId !== item.productDimensionId,
+      )
+      .map((item) => item.id!);
+    const materialIdentityChangeItemIds = dto.items
+      .filter(
+        (item) =>
+          item.id &&
+          isMaterialLine(item) &&
+          existingItemById.get(item.id)?.materialCode !== item.materialCode,
+      )
       .map((item) => item.id!);
     const dimensionChangeUnitIds = dimensionChangeItemIds.flatMap((itemId) =>
       (existingItemById.get(itemId)?.productUnits ?? [])
@@ -827,6 +1161,7 @@ export class ContractsService {
     const referencedItemIds = await this.referencedContractItemIds([
       ...removedItems.map((item) => item.id),
       ...dimensionChangeItemIds,
+      ...materialIdentityChangeItemIds,
     ]);
 
     for (const unit of removedUnits) {
@@ -844,8 +1179,8 @@ export class ContractsService {
       if (referencedItemIds.has(item.id)) {
         throw new ConflictException(
           translate(
-            `Line ${item.productCode} cannot be removed because it is used in a later workflow.`,
-            `لا يمكن حذف البند ${item.productCode} لأنه مستخدم في إجراء لاحق.`,
+            `Line ${lineLabel(item)} cannot be removed because it is used in a later workflow.`,
+            `لا يمكن حذف البند ${lineLabel(item)} لأنه مستخدم في إجراء لاحق.`,
           ),
         );
       }
@@ -861,8 +1196,67 @@ export class ContractsService {
       if (unitBlocked || referencedItemIds.has(item.id)) {
         throw new ConflictException(
           translate(
-            `Line ${existingItem.productCode} cannot change dimension because it is used in a later workflow.`,
-            `لا يمكن تغيير مقاس البند ${existingItem.productCode} لأنه مستخدم في إجراء لاحق.`,
+            `Line ${lineLabel(existingItem)} cannot change dimension because it is used in a later workflow.`,
+            `لا يمكن تغيير مقاس البند ${lineLabel(existingItem)} لأنه مستخدم في إجراء لاحق.`,
+          ),
+        );
+      }
+    }
+
+    for (const itemId of materialIdentityChangeItemIds) {
+      if (referencedItemIds.has(itemId)) {
+        const existingItem = existingItemById.get(itemId)!;
+        throw new ConflictException(
+          translate(
+            `Line ${lineLabel(existingItem)} cannot change material because it is used in a later workflow.`,
+            `لا يمكن تغيير مادة البند ${lineLabel(existingItem)} لأنها مستخدمة في إجراء لاحق.`,
+          ),
+        );
+      }
+    }
+
+    const netIssued = await this.netIssuedByMaterial(contractId);
+    const materialByCode = await this.loadLegacyItemMaterials(
+      [
+        ...dto.items.filter(isMaterialLine).map((item) => item.materialCode!),
+        ...[...existingItemById.values()]
+          .filter((item) => item.itemType === LINE_ITEM_TYPES.MATERIAL && item.materialCode)
+          .map((item) => item.materialCode!),
+      ].filter(Boolean),
+    );
+
+    for (const item of removedItems) {
+      if (item.itemType !== LINE_ITEM_TYPES.MATERIAL || !item.materialCode) continue;
+      const issued = netIssued.get(item.materialCode) ?? 0;
+      if (issued > 0) {
+        throw new ConflictException(
+          translate(
+            `Line ${lineLabel(item)} cannot be removed while ${issued} base units are still issued.`,
+            `لا يمكن حذف البند ${lineLabel(item)} بينما ما زال ${issued} من وحدات الأساس مصروفاً.`,
+          ),
+        );
+      }
+    }
+
+    for (const item of dto.items) {
+      if (!item.id || !isMaterialLine(item) || !item.materialCode) continue;
+      const existingItem = existingItemById.get(item.id);
+      if (!existingItem?.materialCode) continue;
+
+      const material = materialByCode.get(item.materialCode);
+      if (!material) continue;
+      const factor = resolveConversionFactor(
+        item.unitOfMeasurementSelected!,
+        material.unitOfMeasurement,
+        material.unitConversions,
+      );
+      const orderedBase = toBaseQuantity(item.quantity, factor);
+      const issued = netIssued.get(existingItem.materialCode) ?? 0;
+      if (orderedBase + 1e-9 < issued) {
+        throw new ConflictException(
+          translate(
+            `Line ${lineLabel(item)} quantity cannot go below the ${issued} base units already issued.`,
+            `لا يمكن أن تقل كمية البند ${lineLabel(item)} عن ${issued} من وحدات الأساس المصروفة بالفعل.`,
           ),
         );
       }
@@ -910,7 +1304,7 @@ export class ContractsService {
     const found = new Set<string>();
     if (itemIds.length === 0) return found;
 
-    const [requisitions, purchaseOrders] = await Promise.all([
+    const [requisitions, purchaseOrders, materialDeliveries] = await Promise.all([
       this.db
         .select({ id: materialPurchaseRequisitionItemContractItems.contractItemId })
         .from(materialPurchaseRequisitionItemContractItems)
@@ -919,9 +1313,13 @@ export class ContractsService {
         .select({ id: productPurchaseOrderItems.contractItemId })
         .from(productPurchaseOrderItems)
         .where(inArray(productPurchaseOrderItems.contractItemId, itemIds)),
+      this.db
+        .select({ id: deliveryMaterialItems.contractItemId })
+        .from(deliveryMaterialItems)
+        .where(inArray(deliveryMaterialItems.contractItemId, itemIds)),
     ]);
 
-    for (const row of [...requisitions, ...purchaseOrders]) found.add(row.id);
+    for (const row of [...requisitions, ...purchaseOrders, ...materialDeliveries]) found.add(row.id);
     return found;
   }
 

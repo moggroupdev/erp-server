@@ -7,6 +7,7 @@ import { productionPlanItems } from './production-plans';
 import { materials } from './materials';
 import { maintenanceOrders } from './maintenance-orders';
 import { outsourcingOrders, outsourcingReceipts } from './outsourcing';
+import { contracts } from './contracts';
 
 export const inventoryTransactions = pgTable(
   'inventory_transactions',
@@ -22,6 +23,7 @@ export const inventoryTransactions = pgTable(
     outsourcingOrderId: uuid('outsourcing_order_id'),
     maintenanceOrderId: uuid('maintenance_order_id'),
     productionPlanItemId: uuid('production_plan_item_id'),
+    contractId: uuid('contract_id'), // Contract-sourced issue/return for sold material lines
     createdAt,
     createdBy: uuid('created_by')
       .notNull()
@@ -53,6 +55,11 @@ export const inventoryTransactions = pgTable(
       columns: [table.productionPlanItemId],
       foreignColumns: [productionPlanItems.id],
     }),
+    foreignKey({
+      name: 'inv_tx_contract_id_fk',
+      columns: [table.contractId],
+      foreignColumns: [contracts.id],
+    }),
     index('inventory_transactions_legacy_number_idx').on(table.legacyNumber),
     index('inventory_transactions_transaction_type_idx').on(table.transactionType),
     index('inventory_transactions_created_at_idx').on(table.createdAt),
@@ -62,10 +69,11 @@ export const inventoryTransactions = pgTable(
     index('inv_tx_oso_id_idx').on(table.outsourcingOrderId),
     index('inv_tx_osr_id_idx').on(table.outsourcingReceiptId),
     index('inv_tx_pp_item_id_idx').on(table.productionPlanItemId),
+    index('inv_tx_contract_id_idx').on(table.contractId),
     check(
       'inv_tx_source_non_conflicting',
       // This check ensures that only one source is specified for the inventory transaction
-      sql`num_nonnulls(${table.materialPurchaseReceiptId}, ${table.maintenanceOrderId}, ${table.outsourcingOrderId}, ${table.outsourcingReceiptId}, ${table.productionPlanItemId}) <= 1`,
+      sql`num_nonnulls(${table.materialPurchaseReceiptId}, ${table.maintenanceOrderId}, ${table.outsourcingOrderId}, ${table.outsourcingReceiptId}, ${table.productionPlanItemId}, ${table.contractId}) <= 1`,
     ),
     check(
       'inv_tx_receipt_source_type_match',
@@ -74,6 +82,10 @@ export const inventoryTransactions = pgTable(
     check(
       'inv_tx_issue_source_type_match',
       sql`num_nonnulls(${table.maintenanceOrderId}, ${table.outsourcingOrderId}, ${table.productionPlanItemId}) = 0 OR ${table.transactionType} = 'issue'`,
+    ),
+    check(
+      'inv_tx_contract_source_type_match',
+      sql`${table.contractId} IS NULL OR ${table.transactionType} IN ('issue', 'return')`,
     ),
   ],
 );
@@ -130,6 +142,10 @@ export const inventoryTransactionsRelations = relations(inventoryTransactions, (
   productionPlanItem: one(productionPlanItems, {
     fields: [inventoryTransactions.productionPlanItemId],
     references: [productionPlanItems.id],
+  }),
+  contract: one(contracts, {
+    fields: [inventoryTransactions.contractId],
+    references: [contracts.id],
   }),
   items: many(inventoryTransactionItems),
 }));

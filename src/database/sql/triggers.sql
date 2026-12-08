@@ -668,6 +668,12 @@ BEGIN
       root_table_name := 'contracts';
       SELECT contract_id::text INTO v FROM deliveries WHERE id = (p_row->>'delivery_id')::uuid;
       root_record_id := v;
+    WHEN 'delivery_material_items' THEN
+      parent_table_name := 'deliveries';
+      parent_record_id := p_row->>'delivery_id';
+      root_table_name := 'contracts';
+      SELECT contract_id::text INTO v FROM deliveries WHERE id = (p_row->>'delivery_id')::uuid;
+      root_record_id := v;
     WHEN 'installations' THEN
       parent_table_name := 'contracts';
       parent_record_id := p_row->>'contract_id';
@@ -871,6 +877,11 @@ BEGIN
         FROM production_plan_items
         WHERE id = (p_row->>'production_plan_item_id')::uuid;
         root_record_id := v;
+      ELSIF p_row->>'contract_id' IS NOT NULL THEN
+        parent_table_name := 'contracts';
+        parent_record_id := p_row->>'contract_id';
+        root_table_name := 'contracts';
+        root_record_id := parent_record_id;
       ELSE
         root_table_name := 'inventory_transactions';
         root_record_id := p_row->>'id';

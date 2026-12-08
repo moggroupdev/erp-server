@@ -1,11 +1,12 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index, check } from 'drizzle-orm/pg-core';
-import { createdAt } from './common';
-import { contracts } from './contracts';
+import { pgTable, uuid, text, timestamp, index, check, foreignKey, unique } from 'drizzle-orm/pg-core';
+import { createdAt, lineItemTypeEnum, numeric, positiveQuantityCheck } from './common';
+import { contracts, contractItems } from './contracts';
 import { customerReceptions } from './customer-receptions';
 import { productUnits } from './product-units';
 import { trips } from './trips';
 import { users } from './users';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 export const deliveries = pgTable(
   'deliveries',
@@ -63,6 +64,37 @@ export const deliveryItems = pgTable(
   (table) => [index('delivery_items_delivery_id_idx').on(table.deliveryId)],
 );
 
+// Material quantities shipped on a delivery. Quantity is in the contract line's unit_of_measurement_selected.
+export const deliveryMaterialItems = pgTable(
+  'delivery_material_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    deliveryId: uuid('delivery_id').notNull(),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must belong to parent delivery's contract_id; cumulative qty across non-cancelled deliveries capped by net issued
+    // Discriminator for composite FK to contract_items(id, item_type); always 'material'
+    contractItemType: lineItemTypeEnum('contract_item_type').notNull().default(LINE_ITEM_TYPES.MATERIAL),
+    quantity: numeric('quantity').notNull(),
+    notes: text('notes'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'dmi_delivery_id_fk',
+      columns: [table.deliveryId],
+      foreignColumns: [deliveries.id],
+    }),
+    foreignKey({
+      name: 'dmi_contract_item_fk',
+      columns: [table.contractItemId, table.contractItemType],
+      foreignColumns: [contractItems.id, contractItems.itemType],
+    }),
+    index('dmi_delivery_id_idx').on(table.deliveryId),
+    index('dmi_contract_item_id_idx').on(table.contractItemId),
+    unique('dmi_delivery_contract_item_unique').on(table.deliveryId, table.contractItemId),
+    check('dmi_contract_item_type_material', sql`${table.contractItemType} = 'material'`),
+    positiveQuantityCheck('dmi_quantity_positive', table.quantity),
+  ],
+);
+
 // ============================== RELATIONS ==============================
 
 export const deliveriesRelations = relations(deliveries, ({ one, many }) => ({
@@ -85,6 +117,7 @@ export const deliveriesRelations = relations(deliveries, ({ one, many }) => ({
     relationName: 'deliveryAssignedTo',
   }),
   items: many(deliveryItems),
+  materialItems: many(deliveryMaterialItems),
   customerReceptions: many(customerReceptions),
 }));
 
@@ -96,5 +129,16 @@ export const deliveryItemsRelations = relations(deliveryItems, ({ one }) => ({
   productUnit: one(productUnits, {
     fields: [deliveryItems.productUnitId],
     references: [productUnits.id],
+  }),
+}));
+
+export const deliveryMaterialItemsRelations = relations(deliveryMaterialItems, ({ one }) => ({
+  delivery: one(deliveries, {
+    fields: [deliveryMaterialItems.deliveryId],
+    references: [deliveries.id],
+  }),
+  contractItem: one(contractItems, {
+    fields: [deliveryMaterialItems.contractItemId],
+    references: [contractItems.id],
   }),
 }));

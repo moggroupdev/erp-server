@@ -27,6 +27,12 @@ import {
   supplierQuotations,
   supplierQuotationItems,
   suppliers,
+  contracts,
+  contractItems,
+  offerItems,
+  offers,
+  inquiryItems,
+  inquiries,
 } from 'src/database/schema';
 import { MATERIAL_TYPES } from 'src/utils/constants';
 import { type MaterialType, type MaterialUnit, type QueryParams, type User } from 'src/utils/types';
@@ -551,6 +557,9 @@ export class MaterialsService {
       outsourcingOrdersGroup,
       rfqs,
       supplierQuotationsGroup,
+      contractLines,
+      offerLines,
+      inquiryLines,
     ] = await Promise.all([
       db
         .select({ label: materialUnitConversions.unit })
@@ -617,6 +626,21 @@ export class MaterialsService {
         .innerJoin(requestForQuotations, eq(supplierQuotations.requestForQuotationId, requestForQuotations.id))
         .innerJoin(suppliers, eq(supplierQuotations.supplierId, suppliers.id))
         .where(eq(supplierQuotationItems.materialCode, code)),
+      db
+        .selectDistinct({ label: contracts.code })
+        .from(contractItems)
+        .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+        .where(eq(contractItems.materialCode, code)),
+      db
+        .selectDistinct({ label: offers.id })
+        .from(offerItems)
+        .innerJoin(offers, eq(offerItems.offerId, offers.id))
+        .where(eq(offerItems.materialCode, code)),
+      db
+        .selectDistinct({ label: inquiries.id })
+        .from(inquiryItems)
+        .innerJoin(inquiries, eq(inquiryItems.inquiryId, inquiries.id))
+        .where(eq(inquiryItems.materialCode, code)),
     ]);
 
     const groups: MaterialDeleteReferenceGroup[] = [
@@ -632,6 +656,9 @@ export class MaterialsService {
       this.toReferenceGroup('outsourcingOrders', outsourcingOrdersGroup.map((row) => row.label)),
       this.toReferenceGroup('requestForQuotations', rfqs.map((row) => row.label)),
       this.toReferenceGroup('supplierQuotations', supplierQuotationsGroup.map((row) => row.label)),
+      this.toReferenceGroup('contractItems', contractLines.map((row) => row.label)),
+      this.toReferenceGroup('offerItems', offerLines.map((row) => row.label)),
+      this.toReferenceGroup('inquiryItems', inquiryLines.map((row) => row.label)),
     ].filter((group) => group.count > 0);
 
     const totalReferenceCount = groups.reduce((sum, group) => sum + group.count, 0);

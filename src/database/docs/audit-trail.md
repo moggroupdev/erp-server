@@ -182,7 +182,7 @@ Reference/master tables (countries, categories, roles, …) usually leave both p
 Polymorphic cases:
 
 - **`supplier_invoices`** — parent/root = whichever order FK is set (MPO / PPO / outsourcing).
-- **`inventory_transactions`** — parent/root depends on source column (MPR → MPO, OSR → OSO, etc.).
+- **`inventory_transactions`** — parent/root depends on source column (MPR → MPO, OSR → OSO, `contract_id` → contracts, etc.).
 
 When adding a **new child table**, add a `WHEN` arm in `audit_resolve_linkage`. Missing mapping still writes snapshots; parent/root stay null.
 
