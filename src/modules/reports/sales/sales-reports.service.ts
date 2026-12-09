@@ -15,6 +15,7 @@ type ContractOrigin = (typeof ORIGIN_VALUES)[number];
 const pricedAmount = sql<number>`coalesce(sum(${contracts.totalAmount}), 0)`;
 const unpricedCount = sql<number>`count(*) filter (where ${contracts.totalAmount} is null)`;
 const lineAmountSum = sql<number>`coalesce(sum(${contractItems.quantity} * ${contractItems.unitPrice}), 0)`;
+const lineQuantitySum = sql<number>`coalesce(sum(${contractItems.quantity}), 0)`;
 const unpricedLineCount = sql<number>`count(*) filter (where ${contractItems.unitPrice} is null)`;
 
 @Injectable()
@@ -228,14 +229,17 @@ export class SalesReportsService {
       .select({
         productLineCount: sql<number>`count(*) filter (where ${isProduct})`,
         productContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isProduct})`,
+        productTotalQuantity: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} else null end), 0)`,
         productTotalAmount: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
         productUnpricedLineCount: sql<number>`count(*) filter (where ${isProduct} and ${contractItems.unitPrice} is null)`,
         suppliedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct})`,
         suppliedContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isSuppliedProduct})`,
+        suppliedTotalQuantity: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} else null end), 0)`,
         suppliedTotalAmount: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
         suppliedUnpricedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct} and ${contractItems.unitPrice} is null)`,
         materialLineCount: sql<number>`count(*) filter (where ${isMaterial})`,
         materialContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isMaterial})`,
+        materialTotalQuantity: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} else null end), 0)`,
         materialTotalAmount: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
         materialUnpricedLineCount: sql<number>`count(*) filter (where ${isMaterial} and ${contractItems.unitPrice} is null)`,
       })
@@ -249,6 +253,7 @@ export class SalesReportsService {
         kind: 'product' as const,
         lineCount: Number(row?.productLineCount ?? 0),
         contractCount: Number(row?.productContractCount ?? 0),
+        totalQuantity: Number(row?.productTotalQuantity ?? 0),
         totalAmount: Number(row?.productTotalAmount ?? 0),
         unpricedLineCount: Number(row?.productUnpricedLineCount ?? 0),
       },
@@ -256,6 +261,7 @@ export class SalesReportsService {
         kind: 'supplied_product' as const,
         lineCount: Number(row?.suppliedLineCount ?? 0),
         contractCount: Number(row?.suppliedContractCount ?? 0),
+        totalQuantity: Number(row?.suppliedTotalQuantity ?? 0),
         totalAmount: Number(row?.suppliedTotalAmount ?? 0),
         unpricedLineCount: Number(row?.suppliedUnpricedLineCount ?? 0),
       },
@@ -263,6 +269,7 @@ export class SalesReportsService {
         kind: 'material' as const,
         lineCount: Number(row?.materialLineCount ?? 0),
         contractCount: Number(row?.materialContractCount ?? 0),
+        totalQuantity: Number(row?.materialTotalQuantity ?? 0),
         totalAmount: Number(row?.materialTotalAmount ?? 0),
         unpricedLineCount: Number(row?.materialUnpricedLineCount ?? 0),
       },
@@ -307,6 +314,7 @@ export class SalesReportsService {
         productTitle: products.title,
         lineCount: count(),
         contractCount: countDistinct(contracts.id),
+        totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
       })
@@ -315,7 +323,7 @@ export class SalesReportsService {
       .innerJoin(products, eq(contractItems.productCode, products.code))
       .where(where)
       .groupBy(products.code, products.title)
-      .orderBy(desc(lineAmountSum), desc(count()), asc(products.title))
+      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(products.title))
       .limit(TOP_PRODUCTS_LIMIT);
 
     return rows.map((row) => ({
@@ -323,6 +331,7 @@ export class SalesReportsService {
       productTitle: row.productTitle,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
+      totalQuantity: Number(row.totalQuantity),
       totalAmount: Number(row.totalAmount),
       unpricedLineCount: Number(row.unpricedLineCount),
     }));
@@ -342,6 +351,7 @@ export class SalesReportsService {
         materialTitle: materials.title,
         lineCount: count(),
         contractCount: countDistinct(contracts.id),
+        totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
       })
@@ -350,7 +360,7 @@ export class SalesReportsService {
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
       .where(where)
       .groupBy(materials.code, materials.title)
-      .orderBy(desc(lineAmountSum), desc(count()), asc(materials.title))
+      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(materials.title))
       .limit(TOP_SUPPLIED_PRODUCTS_LIMIT);
 
     return rows.map((row) => ({
@@ -358,6 +368,7 @@ export class SalesReportsService {
       materialTitle: row.materialTitle,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
+      totalQuantity: Number(row.totalQuantity),
       totalAmount: Number(row.totalAmount),
       unpricedLineCount: Number(row.unpricedLineCount),
     }));
@@ -378,6 +389,7 @@ export class SalesReportsService {
         materialType: materials.materialType,
         lineCount: count(),
         contractCount: countDistinct(contracts.id),
+        totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
       })
@@ -386,7 +398,7 @@ export class SalesReportsService {
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
       .where(where)
       .groupBy(materials.code, materials.title, materials.materialType)
-      .orderBy(desc(lineAmountSum), desc(count()), asc(materials.title))
+      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(materials.title))
       .limit(TOP_MATERIALS_LIMIT);
 
     return rows.map((row) => ({
@@ -395,6 +407,7 @@ export class SalesReportsService {
       materialType: row.materialType,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
+      totalQuantity: Number(row.totalQuantity),
       totalAmount: Number(row.totalAmount),
       unpricedLineCount: Number(row.unpricedLineCount),
     }));
