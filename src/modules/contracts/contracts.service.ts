@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import {
@@ -165,20 +165,31 @@ export class ContractsService {
     return this.listContracts(queryParams);
   }
 
-  /** Contract reviews that have an active line for this product. */
+  /** Contract reviews that have an active line for this product, with that line's dimension. */
   public async listByProduct(code: string, queryParams: QueryParams) {
     const productCode = await this.assertProductExists(code);
-    return this.listContracts(queryParams, [
+    const listed = await this.listContracts(queryParams, [
       this.contractsWithActiveItem(eq(contractItems.productCode, productCode)),
     ]);
+
+    const dimensionsByContract = await this.activeProductDimensionsByContract(
+      productCode,
+      listed.data.flatMap((row) => (row.id ? [row.id] : [])),
+    );
+
+    return {
+      ...listed,
+      data: listed.data.map((row) => ({
+        ...row,
+        productDimensions: row.id ? (dimensionsByContract.get(row.id) ?? []) : [],
+      })),
+    };
   }
 
   /** Contract reviews that have an active line for this material. */
   public async listByMaterial(code: string, queryParams: QueryParams) {
     const materialCode = await this.assertMaterialExists(code);
-    return this.listContracts(queryParams, [
-      this.contractsWithActiveItem(eq(contractItems.materialCode, materialCode)),
-    ]);
+    return this.listContracts(queryParams, [this.contractsWithActiveItem(eq(contractItems.materialCode, materialCode))]);
   }
 
   private async listContracts(queryParams: QueryParams, extraConditions: SQL[] = []) {
@@ -186,18 +197,22 @@ export class ContractsService {
     const statusCondition = this.statusCondition(status);
     const additionalConditions = statusCondition ? [...extraConditions, statusCondition] : extraConditions;
 
-    const listed = await this.queryBuilderService.execute(contracts, queryParams, {
-      filtering: true,
-      searchableFields: ['code', 'legacyNumber', 'legacyWorkOrderNumber', 'notes'],
-      fieldLimiting: true,
-      sorting: true,
-      pagination: true,
-      additionalConditions: additionalConditions.length > 0 ? additionalConditions : undefined,
-      withRelations: {
-        customer: { columns: CUSTOMER_COLUMNS },
-        createdBy: { columns: USER_COLUMNS },
+    const listed = await this.queryBuilderService.execute<{ id: string; totalAmount: string | number | null }>(
+      contracts,
+      queryParams,
+      {
+        filtering: true,
+        searchableFields: ['code', 'legacyNumber', 'legacyWorkOrderNumber', 'notes'],
+        fieldLimiting: true,
+        sorting: true,
+        pagination: true,
+        additionalConditions: additionalConditions.length > 0 ? additionalConditions : undefined,
+        withRelations: {
+          customer: { columns: CUSTOMER_COLUMNS },
+          createdBy: { columns: USER_COLUMNS },
+        },
       },
-    });
+    );
 
     return {
       ...listed,
@@ -206,6 +221,49 @@ export class ContractsService {
         totalAmount: row.totalAmount == null ? row.totalAmount : toNumber(row.totalAmount),
       })),
     };
+  }
+
+  private async activeProductDimensionsByContract(productCode: string, contractIds: string[]) {
+    const grouped = new Map<
+      string,
+      { id: string; length: number | null; depth: number | null; diameter: number | null; height: number }[]
+    >();
+    if (contractIds.length === 0) return grouped;
+
+    const rows = await this.db
+      .select({
+        contractId: contractItems.contractId,
+        dimensionId: productDimensions.id,
+        length: productDimensions.length,
+        depth: productDimensions.depth,
+        diameter: productDimensions.diameter,
+        height: productDimensions.height,
+      })
+      .from(contractItems)
+      .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
+      .where(
+        and(
+          inArray(contractItems.contractId, contractIds),
+          eq(contractItems.productCode, productCode),
+          isNull(contractItems.cancelledAt),
+        ),
+      )
+      .orderBy(asc(productDimensions.height), asc(productDimensions.id));
+
+    for (const row of rows) {
+      const dimensions = grouped.get(row.contractId) ?? [];
+      if (dimensions.some((dimension) => dimension.id === row.dimensionId)) continue;
+      dimensions.push({
+        id: row.dimensionId,
+        length: toNullableNumber(row.length),
+        depth: toNullableNumber(row.depth),
+        diameter: toNullableNumber(row.diameter),
+        height: toNumber(row.height),
+      });
+      grouped.set(row.contractId, dimensions);
+    }
+
+    return grouped;
   }
 
   // Cancelled lines are amendments, so they do not keep a contract review on the item page.
