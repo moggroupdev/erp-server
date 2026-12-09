@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, count, countDistinct, desc, eq, gte, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
-import { contractItems, contracts, customers, materials, products } from 'src/database/schema';
+import { contractItems, contracts, customers, materials, productDimensions, products } from 'src/database/schema';
 import { LINE_ITEM_TYPES, MATERIAL_TYPES } from 'src/utils/constants';
+import { translate } from 'src/utils/i18n/translate';
 
 const TOP_CUSTOMERS_LIMIT = 10;
 const TOP_PRODUCTS_LIMIT = 10;
@@ -426,6 +427,274 @@ export class SalesReportsService {
     return rows.map((row) => ({
       materialCode: row.materialCode,
       materialTitle: row.materialTitle,
+      lineCount: Number(row.lineCount),
+      contractCount: Number(row.contractCount),
+      totalQuantity: Number(row.totalQuantity),
+      totalAmount: Number(row.totalAmount),
+      unpricedLineCount: Number(row.unpricedLineCount),
+    }));
+  }
+
+  public async getItemSales(params: { from?: string; to?: string; sort?: string }) {
+    const sort = this.resolveTopSort(params.sort);
+    const dateRange = this.buildDateRange(params.from, params.to);
+    const activeLinesWhere = this.activeLinesWhere(dateRange);
+
+    const [byKind, productsList, suppliedProducts, spareParts, otherMaterials] = await Promise.all([
+      this.getItemSalesByKind(activeLinesWhere),
+      this.getItemSalesProducts(activeLinesWhere, sort),
+      this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS]),
+      this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SPARE_PARTS]),
+      this.getItemSalesMaterials(activeLinesWhere, sort, [
+        MATERIAL_TYPES.RAW_MATERIALS,
+        MATERIAL_TYPES.MANUFACTURED_MATERIAL,
+        MATERIAL_TYPES.TOOLS_AND_EQUIPMENT,
+      ]),
+    ]);
+
+    return {
+      byKind,
+      products: productsList,
+      suppliedProducts,
+      spareParts,
+      materials: otherMaterials,
+      sort,
+    };
+  }
+
+  public async getProductHistory(params: { productCode: string; from?: string; to?: string }) {
+    const productCode = params.productCode?.trim();
+    if (!productCode) {
+      throw new NotFoundException(translate('Product code is required.', 'رمز المنتج مطلوب.'));
+    }
+
+    const [product] = await this.db
+      .select({
+        code: products.code,
+        title: products.title,
+        sourceType: products.sourceType,
+      })
+      .from(products)
+      .where(eq(products.code, productCode))
+      .limit(1);
+
+    if (!product) {
+      throw new NotFoundException(
+        translate(`Product with code ${productCode} does not exist.`, `لا يوجد منتج بالرمز ${productCode}.`),
+      );
+    }
+
+    const dateRange = this.buildDateRange(params.from, params.to);
+    const where = and(
+      this.activeLinesWhere(dateRange),
+      eq(contractItems.itemType, LINE_ITEM_TYPES.PRODUCT),
+      eq(contractItems.productCode, productCode),
+    )!;
+
+    const rows = await this.db
+      .select({
+        contractItemId: contractItems.id,
+        contractId: contracts.id,
+        contractCode: contracts.code,
+        contractCreatedAt: contracts.createdAt,
+        customerId: customers.id,
+        customerName: customers.name,
+        quantity: contractItems.quantity,
+        unitPrice: contractItems.unitPrice,
+        dimensionId: productDimensions.id,
+        dimensionLength: productDimensions.length,
+        dimensionDepth: productDimensions.depth,
+        dimensionDiameter: productDimensions.diameter,
+        dimensionHeight: productDimensions.height,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .innerJoin(customers, eq(contracts.customerId, customers.id))
+      .leftJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
+      .where(where)
+      .orderBy(asc(contracts.createdAt), asc(contractItems.id));
+
+    const entries = rows.map((row) => {
+      const quantity = Number(row.quantity);
+      const unitPrice = row.unitPrice == null ? null : Number(row.unitPrice);
+      return {
+        contractItemId: row.contractItemId,
+        contractId: row.contractId,
+        contractCode: row.contractCode,
+        contractCreatedAt: row.contractCreatedAt,
+        customerId: row.customerId,
+        customerName: row.customerName,
+        quantity,
+        unitPrice,
+        amount: unitPrice == null ? null : quantity * unitPrice,
+        productDimension: row.dimensionId
+          ? {
+              id: row.dimensionId,
+              length: row.dimensionLength == null ? null : Number(row.dimensionLength),
+              depth: row.dimensionDepth == null ? null : Number(row.dimensionDepth),
+              diameter: row.dimensionDiameter == null ? null : Number(row.dimensionDiameter),
+              height: Number(row.dimensionHeight),
+            }
+          : null,
+      };
+    });
+
+    const pricedEntries = entries.filter((entry) => entry.amount != null);
+    const totalQuantity = entries.reduce((sum, entry) => sum + entry.quantity, 0);
+    const totalAmount = pricedEntries.reduce((sum, entry) => sum + (entry.amount ?? 0), 0);
+
+    return {
+      product,
+      overview: {
+        lineCount: entries.length,
+        contractCount: new Set(entries.map((entry) => entry.contractId)).size,
+        totalQuantity,
+        totalAmount,
+        unpricedLineCount: entries.length - pricedEntries.length,
+      },
+      entries,
+    };
+  }
+
+  private async getItemSalesByKind(activeLinesWhere: SQL) {
+    const isProduct = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.PRODUCT}`;
+    const isSuppliedProduct = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.MATERIAL} and ${materials.materialType} = ${MATERIAL_TYPES.SUPPLIED_PRODUCTS}`;
+    const isSparePart = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.MATERIAL} and ${materials.materialType} = ${MATERIAL_TYPES.SPARE_PARTS}`;
+    const isMaterial = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.MATERIAL} and ${materials.materialType} in (${MATERIAL_TYPES.RAW_MATERIALS}, ${MATERIAL_TYPES.MANUFACTURED_MATERIAL}, ${MATERIAL_TYPES.TOOLS_AND_EQUIPMENT})`;
+
+    const [row] = await this.db
+      .select({
+        productLineCount: sql<number>`count(*) filter (where ${isProduct})`,
+        productContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isProduct})`,
+        productTotalQuantity: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} else null end), 0)`,
+        productTotalAmount: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
+        productUnpricedLineCount: sql<number>`count(*) filter (where ${isProduct} and ${contractItems.unitPrice} is null)`,
+        suppliedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct})`,
+        suppliedContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isSuppliedProduct})`,
+        suppliedTotalQuantity: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} else null end), 0)`,
+        suppliedTotalAmount: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
+        suppliedUnpricedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct} and ${contractItems.unitPrice} is null)`,
+        spareLineCount: sql<number>`count(*) filter (where ${isSparePart})`,
+        spareContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isSparePart})`,
+        spareTotalQuantity: sql<number>`coalesce(sum(case when ${isSparePart} then ${contractItems.quantity} else null end), 0)`,
+        spareTotalAmount: sql<number>`coalesce(sum(case when ${isSparePart} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
+        spareUnpricedLineCount: sql<number>`count(*) filter (where ${isSparePart} and ${contractItems.unitPrice} is null)`,
+        materialLineCount: sql<number>`count(*) filter (where ${isMaterial})`,
+        materialContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isMaterial})`,
+        materialTotalQuantity: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} else null end), 0)`,
+        materialTotalAmount: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
+        materialUnpricedLineCount: sql<number>`count(*) filter (where ${isMaterial} and ${contractItems.unitPrice} is null)`,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .leftJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(activeLinesWhere);
+
+    return [
+      {
+        kind: 'product' as const,
+        lineCount: Number(row?.productLineCount ?? 0),
+        contractCount: Number(row?.productContractCount ?? 0),
+        totalQuantity: Number(row?.productTotalQuantity ?? 0),
+        totalAmount: Number(row?.productTotalAmount ?? 0),
+        unpricedLineCount: Number(row?.productUnpricedLineCount ?? 0),
+      },
+      {
+        kind: 'supplied_product' as const,
+        lineCount: Number(row?.suppliedLineCount ?? 0),
+        contractCount: Number(row?.suppliedContractCount ?? 0),
+        totalQuantity: Number(row?.suppliedTotalQuantity ?? 0),
+        totalAmount: Number(row?.suppliedTotalAmount ?? 0),
+        unpricedLineCount: Number(row?.suppliedUnpricedLineCount ?? 0),
+      },
+      {
+        kind: 'spare_part' as const,
+        lineCount: Number(row?.spareLineCount ?? 0),
+        contractCount: Number(row?.spareContractCount ?? 0),
+        totalQuantity: Number(row?.spareTotalQuantity ?? 0),
+        totalAmount: Number(row?.spareTotalAmount ?? 0),
+        unpricedLineCount: Number(row?.spareUnpricedLineCount ?? 0),
+      },
+      {
+        kind: 'material' as const,
+        lineCount: Number(row?.materialLineCount ?? 0),
+        contractCount: Number(row?.materialContractCount ?? 0),
+        totalQuantity: Number(row?.materialTotalQuantity ?? 0),
+        totalAmount: Number(row?.materialTotalAmount ?? 0),
+        unpricedLineCount: Number(row?.materialUnpricedLineCount ?? 0),
+      },
+    ];
+  }
+
+  private async getItemSalesProducts(activeLinesWhere: SQL, sort: TopSort) {
+    const where = and(
+      activeLinesWhere,
+      eq(contractItems.itemType, LINE_ITEM_TYPES.PRODUCT),
+      sql`${contractItems.productCode} is not null`,
+    );
+
+    const rows = await this.db
+      .select({
+        code: products.code,
+        title: products.title,
+        lineCount: count(),
+        contractCount: contractCountExpr,
+        totalQuantity: lineQuantitySum,
+        totalAmount: lineAmountSum,
+        unpricedLineCount,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .innerJoin(products, eq(contractItems.productCode, products.code))
+      .where(where)
+      .groupBy(products.code, products.title)
+      .orderBy(...this.topRankingOrderBy(sort, products.title));
+
+    return rows.map((row) => ({
+      code: row.code,
+      title: row.title,
+      lineCount: Number(row.lineCount),
+      contractCount: Number(row.contractCount),
+      totalQuantity: Number(row.totalQuantity),
+      totalAmount: Number(row.totalAmount),
+      unpricedLineCount: Number(row.unpricedLineCount),
+    }));
+  }
+
+  private async getItemSalesMaterials(
+    activeLinesWhere: SQL,
+    sort: TopSort,
+    materialTypes: (typeof MATERIAL_TYPES)[keyof typeof MATERIAL_TYPES][],
+  ) {
+    const where = and(
+      activeLinesWhere,
+      eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
+      inArray(materials.materialType, materialTypes),
+      sql`${contractItems.materialCode} is not null`,
+    );
+
+    const rows = await this.db
+      .select({
+        code: materials.code,
+        title: materials.title,
+        materialType: materials.materialType,
+        lineCount: count(),
+        contractCount: contractCountExpr,
+        totalQuantity: lineQuantitySum,
+        totalAmount: lineAmountSum,
+        unpricedLineCount,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(where)
+      .groupBy(materials.code, materials.title, materials.materialType)
+      .orderBy(...this.topRankingOrderBy(sort, materials.title));
+
+    return rows.map((row) => ({
+      code: row.code,
+      title: row.title,
+      materialType: row.materialType,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
       totalQuantity: Number(row.totalQuantity),

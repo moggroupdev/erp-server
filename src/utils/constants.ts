@@ -94,6 +94,8 @@ export const PERMISSION_VALUES = [
   'read_accounting_supplier_invoices_report',
   'read_product_bom_follow_up_report',
   'read_sales_contracts_summary_report',
+  'read_sales_item_sales_report',
+  'read_sales_product_history_report',
   'add_product',
   'read_products',
   'update_product',

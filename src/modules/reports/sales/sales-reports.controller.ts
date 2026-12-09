@@ -16,4 +16,20 @@ export class SalesReportsController {
   getContractsSummary(@Query('from') from?: string, @Query('to') to?: string, @Query('sort') sort?: string) {
     return this.service.getContractsSummary({ from, to, sort });
   }
+
+  @Get('item-sales')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SALES_ITEM_SALES_REPORT)
+  @ApiBearerAuth()
+  getItemSales(@Query('from') from?: string, @Query('to') to?: string, @Query('sort') sort?: string) {
+    return this.service.getItemSales({ from, to, sort });
+  }
+
+  @Get('product-history')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SALES_PRODUCT_HISTORY_REPORT)
+  @ApiBearerAuth()
+  getProductHistory(@Query('productCode') productCode: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.getProductHistory({ productCode, from, to });
+  }
 }
