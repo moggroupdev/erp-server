@@ -37,12 +37,12 @@ Maintenance rule: new or changed services/controllers normally need **no** audit
 
 Set from canonical source on INSERT; immutable unless driving FK changes.
 
-| Column                                                  | Rule                                                                                                |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Column                                                  | Rule                                                                                                                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `contracts.customer_id`                                 | Copy `inquiries.customer_id` when `inquiry_id` is set; entered directly when `inquiry_id` is null. When `delivery_address_id` is set, it must belong to that customer |
-| `maintenance_orders.customer_id`                        | From `customer_address_id` or service agreement address when `service_contract`                     |
-| `*_items.product_code` (inquiry/offer/preview/contract) | Copy `product_dimensions.product_code` for `product_dimension_id` when `item_type = product`; null on material lines (preview stays product-only) |
-| `supplier_invoices.supplier_id`                         | Copy from linked order's `supplier_id` (`material_purchase_orders`, `product_purchase_orders`, or `outsourcing_orders`); must match parent |
+| `maintenance_orders.customer_id`                        | From `customer_address_id` or service agreement address when `service_contract`                                                                                       |
+| `*_items.product_code` (inquiry/offer/preview/contract) | Copy `product_dimensions.product_code` for `product_dimension_id` when `item_type = product`; null on material lines (preview stays product-only)                     |
+| `supplier_invoices.supplier_id`                         | Copy from linked order's `supplier_id` (`material_purchase_orders`, `product_purchase_orders`, or `outsourcing_orders`); must match parent                            |
 
 On contract review creation: when `offer_id` is set, copy `offers.discount_pct` to `contracts.discount_pct` (`@APP_CHECKED`, not snapshot).
 
@@ -54,13 +54,13 @@ Recalculate inside a transaction when source rows change.
 
 **Parent totals** — default to `0` when no lines remain:
 
-| Column                                  | Formula                                                   |
-| --------------------------------------- | --------------------------------------------------------- |
-| `offers.total_amount`                   | `SUM(quantity × unit_price)`                              |
+| Column                                  | Formula                                                                                                                                                                 |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offers.total_amount`                   | `SUM(quantity × unit_price)`                                                                                                                                            |
 | `contracts.total_amount`                | `SUM(quantity × unit_price)` where `cancelled_at IS NULL`; null when any active line has no `unit_price` (temporary; legacy paper backfill only — see Contract reviews) |
-| `material_purchase_orders.total_amount` | `SUM(quantity_ordered × unit_price)`                      |
-| `product_purchase_orders.total_amount`  | `SUM(quantity_ordered × unit_price)`                      |
-| `outsourcing_orders.total_amount`       | `SUM(quantity_ordered × unit_manufacturing_cost)`         |
+| `material_purchase_orders.total_amount` | `SUM(quantity_ordered × unit_price)`                                                                                                                                    |
+| `product_purchase_orders.total_amount`  | `SUM(quantity_ordered × unit_price)`                                                                                                                                    |
+| `outsourcing_orders.total_amount`       | `SUM(quantity_ordered × unit_manufacturing_cost)`                                                                                                                       |
 
 `**materials.quantity`\*\* — on inventory item insert/delete/update: receipt +, issue −, return +; revert on delete; use `sql\`quantity + ${n}`. Omit from material create/update DTOs (schema default `0` on create).
 
@@ -308,7 +308,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 
 - Contract review reads: `GET /contracts` and `GET /contracts/:id` require `read_contracts`. List keyword search covers code, legacy number, legacy work order number, and notes. `status` is `open` (no `completed_at` and no `cancelled_at`), `completed`, or `cancelled`
 - Legacy create: `POST /contracts/legacy` requires `add_legacy_contract`. It omits `inquiry_id`, `preview_id`, `offer_id`, `discount_pct`, and `delivery_address_id` (always stored null; not recorded). `legacy_number` and `legacy_work_order_number` are required and unique. `created_at`, `started_at`, and `delivery_time` are client dates with order `created_at <= started_at <= delivery_time`. Product lines store `product_code` from the dimension and insert one `product_units` row per quantity. Material lines store `material_code` + selected unit and create no units. `unit_price` is optional per line (temporary; see note above). `total_amount` is the sum of active line amounts, or null when any active line has no `unit_price`
-- Legacy update: `PATCH /contracts/legacy/:id` requires `update_legacy_contract`. Allowed only for an open legacy contract review (`legacy_number` set, no `inquiry_id`, not cancelled or completed). Same header/line/unit rules as create. Line `item_type` cannot change in place. `code`, `created_by`, inquiry/preview/offer, discount, and delivery address stay unchanged. Optional `id` on each update item and unit matches a kept row; omitted ids insert. Unchanged kept rows are left in place. Serial swaps on this contract temp-write then apply finals so unique indexes are not hit. 409 if a removed unit is referenced by a production plan, delivery, installation, customer reception, product purchase receipt, or maintenance order; if a removed line is referenced by a material requisition allocation, product purchase order, or `delivery_material_items`; if `product_dimension_id` / material identity would change on a line that has any of those links; or if removing / reducing a material line would go below net issued for that contract and material
+- Legacy update: `PATCH /contracts/legacy/:id` requires `update_legacy_contract`. Allowed only for an open legacy contract review (`legacy_number` set, no `inquiry_id`, not cancelled or completed). Same header/line/unit rules as create. Line `item_type` cannot change in place. `code`, `created_by`, inquiry/preview/offer, discount, and delivery address stay unchanged. Optional `id` on each update item and unit matches a kept row; omitted ids insert. Unchanged kept rows are left in place. Serial swaps on this contract temp-write then apply finals so unique indexes are not hit. Write order frees codes before reassignment: delete removed `contract_items` (after their `product_units`) before updating kept-line `material_code`; kept lines that change `material_code` are applied in dependency order (a line that frees a code before the line that takes it). 409 if kept material codes form a swap/cycle (save one material change at a time); if a removed unit is referenced by a production plan, delivery, installation, customer reception, product purchase receipt, or maintenance order; if a removed line is referenced by a material requisition allocation, product purchase order, or `delivery_material_items`; if `product_dimension_id` / material identity would change on a line that has any of those links; if changing `material_code` while the old code still has net issued on `inventory_transactions.contract_id`; or if removing / reducing a material line would go below net issued for that contract and material (quantity checks use the material that remains on the line)
 - Legacy create step checks (`add_legacy_contract`, no writes): `POST /contracts/legacy/validate-contract` (customer, date order, unique legacy numbers), `POST /contracts/legacy/validate-items` (dimensions/materials exist and not deleted; material units valid; no duplicate materials), `POST /contracts/legacy/validate-units` (product unit/quantity rules, serial uniqueness in payload and against `product_units`; material lines skip serials)
 - Legacy update step checks (`update_legacy_contract`, no writes): `POST /contracts/legacy/:id/validate-contract`, `POST /contracts/legacy/:id/validate-items`, and `POST /contracts/legacy/:id/validate-units` use the same rules; header and units uniqueness excludes that contract
 - `contracts.inquiry_id` — required on normal create once the contracts service exists. Null only for legacy contract reviews
@@ -316,6 +316,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - `contracts.delivery_address_id` — when set, must belong to `contracts.customer_id`. Null means fulfillment at the factory on ERP-native contract reviews; on legacy (`legacy_number` set) it is never recorded
 - `contract_items.unit_price` (`@APP_CHECKED`) — required on ERP-native contract reviews; nullable on legacy
 - `contracts.discount_pct` — when `offer_id` set, must match `offers.discount_pct`; when null offer, set on create with role cap
+- Native line edits (future): cancel the old `contract_items` row first, then insert the replacement only when the old material's net issue is zero, or when the replacement keeps the same `material_code` and still covers that issue (cancel-then-insert already satisfies `contract_items_active_material_unique`)
 - Completion (future service): every active product unit received **and** every active material line has delivered quantity ≥ ordered. Net issued must always be ≥ delivered for each material
 
 ### Deliveries & installations
@@ -397,15 +398,15 @@ Egyptian Tax Authority notices for the advance-payment system (نظام الدف
 
 ### Status from timestamps (derive in API)
 
-| Entity                                                                                       | Active                           | Completed                 | Cancelled      |
-| -------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------- | -------------- |
-| `contracts`                                                                                  | no `completed_at`/`cancelled_at` | `completed_at`            | `cancelled_at` |
-| `contract_items`                                                                             | no `cancelled_at`                | —                         | `cancelled_at` |
-| `product_units`                                                                              | no `cancelled_at`                | `warranty_started_at`     | `cancelled_at` |
-| `previews`, `deliveries`, `installations`, `trips`, `maintenance_orders`                     | scheduled, not done/cancelled    | `completed_at` (trips: —) | `cancelled_at` |
-| `material_purchase_orders`, `product_purchase_orders`, `outsourcing_orders`                  | open                             | `completed_at`            | `cancelled_at` |
+| Entity                                                                                       | Active                           | Completed                 | Cancelled           |
+| -------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------- | ------------------- |
+| `contracts`                                                                                  | no `completed_at`/`cancelled_at` | `completed_at`            | `cancelled_at`      |
+| `contract_items`                                                                             | no `cancelled_at`                | —                         | `cancelled_at`      |
+| `product_units`                                                                              | no `cancelled_at`                | `warranty_started_at`     | `cancelled_at`      |
+| `previews`, `deliveries`, `installations`, `trips`, `maintenance_orders`                     | scheduled, not done/cancelled    | `completed_at` (trips: —) | `cancelled_at`      |
+| `material_purchase_orders`, `product_purchase_orders`, `outsourcing_orders`                  | open                             | `completed_at`            | `cancelled_at`      |
 | `material_purchase_requisitions`                                                             | pending (see below)              | approved (see below)      | any gate `rejected` |
-| Receipts (`material_purchase_receipts`, `product_purchase_receipts`, `outsourcing_receipts`) | —                                | `received_at`             | —              |
+| Receipts (`material_purchase_receipts`, `product_purchase_receipts`, `outsourcing_receipts`) | —                                | `received_at`             | —                   |
 
 Mutually exclusive `completed_at` and `cancelled_at` where both exist. For requisitions, derive status as: `rejected` (any gate `decision = 'rejected'`) → `approved` (all three gates `approved`) → else `pending`. Remaining ordered qty per line is `quantity_requested − SUM(quantity_allocated)` in the line's `unit_of_measurement_selected` (not cached).
 
@@ -422,7 +423,7 @@ Lines are **immutable** — amend via append, cancel, or replace; never hard-del
 | New line                   | **Append** — insert item, create units, recalc total                                          |
 | Remove line                | **Cancel item** — cancel item + units + plan items, recalc total                              |
 | Qty/price/dimension change | **Replace** — new item with `previous_version_id`, cancel old, apply unit delta, recalc total |
-| Whole order                | **Cancel contract review** — cancel header + cascade items/units/plans, recalc total         |
+| Whole order                | **Cancel contract review** — cancel header + cascade items/units/plans, recalc total          |
 
 **Replace quantity delta:** ↑ create units on new item; ↓ cancel excess active units on old item; unchanged qty still gets fresh units on new item (old units stay on cancelled row for history).
 

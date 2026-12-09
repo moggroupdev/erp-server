@@ -88,6 +88,68 @@ function lineLabel(item: { productCode?: string | null; materialCode?: string | 
   return item.productCode || item.materialCode || item.title || item.id || 'line';
 }
 
+/** Kept material lines whose material_code changes, ordered so a line that frees a code is written before the line that takes it. */
+function orderKeptMaterialCodeChanges(
+  items: UpdateLegacyContractItemDto[],
+  existingItemById: Map<string, { materialCode: string | null }>,
+): UpdateLegacyContractItemDto[] {
+  const changing = items.filter(
+    (item) =>
+      !!item.id &&
+      isMaterialLine(item) &&
+      !!item.materialCode &&
+      existingItemById.get(item.id)?.materialCode != null &&
+      existingItemById.get(item.id)!.materialCode !== item.materialCode,
+  );
+  if (changing.length <= 1) return changing;
+
+  const holderByCurrentCode = new Map<string, string>();
+  for (const item of items) {
+    if (!item.id || !isMaterialLine(item)) continue;
+    const currentCode = existingItemById.get(item.id)?.materialCode;
+    if (currentCode) holderByCurrentCode.set(currentCode, item.id);
+  }
+
+  const changingIds = new Set(changing.map((item) => item.id!));
+  const dependents = new Map<string, string[]>();
+  const indegree = new Map<string, number>();
+  for (const item of changing) {
+    dependents.set(item.id!, []);
+    indegree.set(item.id!, 0);
+  }
+
+  for (const item of changing) {
+    const holderId = holderByCurrentCode.get(item.materialCode!);
+    if (!holderId || holderId === item.id || !changingIds.has(holderId)) continue;
+    dependents.get(holderId)!.push(item.id!);
+    indegree.set(item.id!, (indegree.get(item.id!) ?? 0) + 1);
+  }
+
+  const queue = [...indegree.entries()].filter(([, degree]) => degree === 0).map(([id]) => id);
+  const orderedIds: string[] = [];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    orderedIds.push(id);
+    for (const nextId of dependents.get(id) ?? []) {
+      const nextDegree = (indegree.get(nextId) ?? 0) - 1;
+      indegree.set(nextId, nextDegree);
+      if (nextDegree === 0) queue.push(nextId);
+    }
+  }
+
+  if (orderedIds.length !== changing.length) {
+    throw new ConflictException(
+      translate(
+        'Save one material change at a time. These lines cannot swap materials in one save.',
+        'احفظ تغييراً واحداً للمادة في كل مرة. لا يمكن تبديل مواد هذه البنود في حفظ واحد.',
+      ),
+    );
+  }
+
+  const byId = new Map(changing.map((item) => [item.id!, item]));
+  return orderedIds.map((id) => byId.get(id)!);
+}
+
 type UnitConversion = { unit: MaterialUnit; conversionFactorToBase: number };
 
 @Injectable()
@@ -211,8 +273,9 @@ export class ContractsService {
 
   public async createLegacy(dto: CreateLegacyContractDto, user: User) {
     await this.assertLegacyContractHeader(dto);
-    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
-      await this.assertLegacyContractItems(dto.items);
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } = await this.assertLegacyContractItems(
+      dto.items,
+    );
     await this.assertSerialsAvailable(serials, supplierSerials);
 
     const totalAmount = legacyTotalAmount(dto.items);
@@ -239,10 +302,7 @@ export class ContractsService {
           const material = materialByCode.get(item.materialCode!);
           if (!material) {
             throw new NotFoundException(
-              translate(
-                `Material ${item.materialCode} does not exist.`,
-                `المادة ${item.materialCode} غير موجودة.`,
-              ),
+              translate(`Material ${item.materialCode} does not exist.`, `المادة ${item.materialCode} غير موجودة.`),
             );
           }
 
@@ -307,8 +367,9 @@ export class ContractsService {
   public async updateLegacy(id: string, dto: UpdateLegacyContractDto, user: User) {
     const existing = await this.loadOpenLegacyForUpdate(id);
     await this.assertLegacyContractHeader(dto, id);
-    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
-      await this.assertLegacyContractItems(dto.items);
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } = await this.assertLegacyContractItems(
+      dto.items,
+    );
     await this.assertSerialsAvailable(serials, supplierSerials, id);
 
     const existingItems = existing.items.filter((item) => item.cancelledAt == null);
@@ -365,9 +426,7 @@ export class ContractsService {
         .map((unit) => ({ ...unit, itemId: item.id, productCode: item.productCode })),
     );
     const keptUnitIds = new Set(
-      dto.items.flatMap((item) =>
-        (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId),
-      ),
+      dto.items.flatMap((item) => (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId)),
     );
     const removedUnits = existingActiveUnits.filter((unit) => !keptUnitIds.has(unit.id));
     const cancelledUnitsOnRemovedItems = removedItems.flatMap((item) => {
@@ -386,6 +445,8 @@ export class ContractsService {
       removedUnits: unitsToDelete,
     });
 
+    const orderedMaterialCodeChanges = orderKeptMaterialCodeChanges(dto.items, existingItemById);
+    const materialCodeChangeIds = new Set(orderedMaterialCodeChanges.map((item) => item.id!));
     const totalAmount = legacyTotalAmount(dto.items);
 
     return await this.db.transaction(async (tx) => {
@@ -458,15 +519,38 @@ export class ContractsService {
           .where(eq(productUnits.id, unit.id));
       }
 
+      // Free material codes before kept-line reassignments (active-material unique index).
+      if (removedItems.length > 0) {
+        await tx.delete(contractItems).where(
+          inArray(
+            contractItems.id,
+            removedItems.map((item) => item.id),
+          ),
+        );
+      }
+
+      for (const item of orderedMaterialCodeChanges) {
+        await tx
+          .update(contractItems)
+          .set({
+            materialCode: item.materialCode!,
+            unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+            title: item.title ?? null,
+            notes: item.notes ?? null,
+            unitPrice: item.unitPrice ?? null,
+            quantity: item.quantity,
+          })
+          .where(eq(contractItems.id, item.id!));
+      }
+
       for (const item of dto.items) {
+        if (item.id && materialCodeChangeIds.has(item.id)) continue;
+
         if (isMaterialLine(item)) {
           const material = materialByCode.get(item.materialCode!);
           if (!material) {
             throw new NotFoundException(
-              translate(
-                `Material ${item.materialCode} does not exist.`,
-                `المادة ${item.materialCode} غير موجودة.`,
-              ),
+              translate(`Material ${item.materialCode} does not exist.`, `المادة ${item.materialCode} غير موجودة.`),
             );
           }
 
@@ -476,7 +560,6 @@ export class ContractsService {
             const nextNotes = item.notes ?? null;
             const nextPrice = item.unitPrice ?? null;
             const changed =
-              existingItem.materialCode !== item.materialCode ||
               existingItem.unitOfMeasurementSelected !== item.unitOfMeasurementSelected ||
               (existingItem.title ?? null) !== nextTitle ||
               (existingItem.notes ?? null) !== nextNotes ||
@@ -486,7 +569,6 @@ export class ContractsService {
               await tx
                 .update(contractItems)
                 .set({
-                  materialCode: item.materialCode!,
                   unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
                   title: nextTitle,
                   notes: nextNotes,
@@ -594,15 +676,6 @@ export class ContractsService {
         );
       }
 
-      if (removedItems.length > 0) {
-        await tx.delete(contractItems).where(
-          inArray(
-            contractItems.id,
-            removedItems.map((item) => item.id),
-          ),
-        );
-      }
-
       const [contract] = await tx
         .update(contracts)
         .set({
@@ -696,10 +769,7 @@ export class ContractsService {
     for (const dimensionId of dimensionIds) {
       if (!dimensionById.has(dimensionId)) {
         throw new NotFoundException(
-          translate(
-            `Product dimension with ID ${dimensionId} does not exist.`,
-            `لا يوجد مقاس منتج بالمعرف ${dimensionId}.`,
-          ),
+          translate(`Product dimension with ID ${dimensionId} does not exist.`, `لا يوجد مقاس منتج بالمعرف ${dimensionId}.`),
         );
       }
     }
@@ -729,10 +799,7 @@ export class ContractsService {
   private async loadLegacyItemMaterials(materialCodesInput: string[]) {
     const materialCodes = [...new Set(materialCodesInput)];
     if (materialCodes.length === 0) {
-      return new Map<
-        string,
-        { code: string; unitOfMeasurement: MaterialUnit; unitConversions: UnitConversion[] }
-      >();
+      return new Map<string, { code: string; unitOfMeasurement: MaterialUnit; unitConversions: UnitConversion[] }>();
     }
 
     const rows = await this.db.query.materials.findMany({
@@ -1138,23 +1205,14 @@ export class ContractsService {
     const dimensionChangeItemIds = dto.items
       .filter(
         (item) =>
-          item.id &&
-          isProductLine(item) &&
-          existingItemById.get(item.id)?.productDimensionId !== item.productDimensionId,
+          item.id && isProductLine(item) && existingItemById.get(item.id)?.productDimensionId !== item.productDimensionId,
       )
       .map((item) => item.id!);
     const materialIdentityChangeItemIds = dto.items
-      .filter(
-        (item) =>
-          item.id &&
-          isMaterialLine(item) &&
-          existingItemById.get(item.id)?.materialCode !== item.materialCode,
-      )
+      .filter((item) => item.id && isMaterialLine(item) && existingItemById.get(item.id)?.materialCode !== item.materialCode)
       .map((item) => item.id!);
     const dimensionChangeUnitIds = dimensionChangeItemIds.flatMap((itemId) =>
-      (existingItemById.get(itemId)?.productUnits ?? [])
-        .filter((unit) => unit.cancelledAt == null)
-        .map((unit) => unit.id),
+      (existingItemById.get(itemId)?.productUnits ?? []).filter((unit) => unit.cancelledAt == null).map((unit) => unit.id),
     );
 
     const referencedUnitIds = await this.referencedProductUnitIds([...removedUnitIds, ...dimensionChangeUnitIds]);
@@ -1243,6 +1301,18 @@ export class ContractsService {
       const existingItem = existingItemById.get(item.id);
       if (!existingItem?.materialCode) continue;
 
+      if (existingItem.materialCode !== item.materialCode) {
+        const issuedOld = netIssued.get(existingItem.materialCode) ?? 0;
+        if (issuedOld > 0) {
+          throw new ConflictException(
+            translate(
+              `Line ${lineLabel(existingItem)} cannot change material while ${issuedOld} base units are still issued.`,
+              `لا يمكن تغيير مادة البند ${lineLabel(existingItem)} بينما ما زال ${issuedOld} من وحدات الأساس مصروفاً.`,
+            ),
+          );
+        }
+      }
+
       const material = materialByCode.get(item.materialCode);
       if (!material) continue;
       const factor = resolveConversionFactor(
@@ -1251,7 +1321,7 @@ export class ContractsService {
         material.unitConversions,
       );
       const orderedBase = toBaseQuantity(item.quantity, factor);
-      const issued = netIssued.get(existingItem.materialCode) ?? 0;
+      const issued = netIssued.get(item.materialCode) ?? 0;
       if (orderedBase + 1e-9 < issued) {
         throw new ConflictException(
           translate(
