@@ -38,6 +38,9 @@ lerna-debug.log*
 # dotenv environment variable
 .env
 
+# Generated dbdiagram DBML (npm run db:dbml)
+/src/database/docs/schema.dbml
+
 # temp directory
 .temp
 .tmp
