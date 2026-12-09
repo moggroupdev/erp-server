@@ -40,7 +40,7 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 
 ### Inventory & Warehouse
 
-- Raw materials, spare parts, tools and equipment, supplied products, and manufactured materials with stock levels and minimum thresholds; materials can be soft-deleted (hidden from active lists), viewed and restored from the deleted list, permanently deleted only when nothing references them, or merged when a duplicate was defined twice (repoint all usage to the kept material, merge cached stock/price figures, then hard-delete the duplicate)
+- Raw materials, spare parts, tools and equipment, supplied products, and manufactured materials with stock levels and minimum thresholds; materials can be soft-deleted (hidden from active lists), viewed and restored from the deleted list, permanently deleted only when nothing references them, or merged when a duplicate was defined twice (repoint all usage to the kept material, merge cached stock/price figures, then hard-delete the duplicate). **Temporary:** supplied products are stocked as materials by administrative decision; their natural home is imported products (`products.source_type = imported`) with product purchasing and serial tracking. **Unplanned:** tools and equipment may later need a custody / asset lifecycle separate from ordinary inventory (possibly their own table); no design yet
 - Material category trees (main and sub) can be created, updated, and deleted in the app
 - Manufactured materials have their own bill of materials (BOM) listing the component materials required to produce them; components may themselves be manufactured materials
 - Manufactured materials can store a manually set market manufacturing cost (outsourcing fee in the material's base unit), used on product BOM costing as a fallback when no last outsourcing order cost exists for an externally manufactured line
@@ -122,7 +122,7 @@ When a contract review sells materials as lines (not as BOM components), the war
 
 ### Sourcing Imported Products
 
-For catalog items sourced from outside suppliers rather than built in-house, Purchasing places product purchase orders tied to the relevant **product** contract review lines. When goods arrive, each unit is received and registered — including the supplier's serial number where applicable — and linked back to the contract review.
+For catalog items sourced from outside suppliers rather than built in-house, Purchasing places product purchase orders tied to the relevant **product** contract review lines. When goods arrive, each unit is received and registered — including the supplier's serial number where applicable — and linked back to the contract review. **Temporary exception:** supplied products sold as contract lines are currently `materials` (`material_type = supplied_products`) and use material purchasing / stock issue instead of this product path; that is not the long-term model (see `src/database/docs/application-logic.md` → Materials).
 
 ### Delivery, Installation, and Completion
 

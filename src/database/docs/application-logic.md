@@ -301,7 +301,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - `preview_items` stays product-only
 - Any non-deleted material may be sold. Offer/contract `discount_pct` applies to material lines the same as product lines
 - `product_units` / `product_purchase_order_items` / `delivery_material_items` / `customer_reception_material_items` reference `contract_items.id` with a plain FK; the product-vs-material line check is `@APP_CHECKED` in the service
-- **UI classification (app-only):** sales UIs split lines into Product, Material, and Supplied product. Supplied-product lines stay `item_type = material` with `materials.material_type = supplied_products`; warehouse Material lines use the other four material types. Fulfillment is unchanged (stock issue / `delivery_material_items` / receptions). Contract GET exposes `material.materialType` so the client can classify. Future inquiry/offer UIs should use the same three-way split; do not add a third `line_item_type`
+- **UI classification (app-only):** sales UIs split lines into Product, Material, and Supplied product. Supplied-product lines stay `item_type = material` with `materials.material_type = supplied_products`; warehouse Material lines use the other four material types. Fulfillment is unchanged (stock issue / `delivery_material_items` / receptions). Contract GET exposes `material.materialType` so the client can classify. Future inquiry/offer UIs should use the same three-way split; do not add a third `line_item_type`. See Materials → **Important (temporary)** for why supplied products live in `materials` today
 
 ### Contract reviews
 
@@ -353,6 +353,10 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - Suggested price (when `pricing_factor` is set) = `SUM(convert_to_base(bom.quantity_required, bom.unit_of_measurement_selected) × materials.unit_price) × products.pricing_factor` for selected dimension
 
 ### Materials
+
+**Important (temporary):** The natural model for supplied (resale) goods is the product catalog: `products` with `source_type = imported`, using product purchasing and serial / `product_units` tracking. By administrative decision they currently live as `materials` with `material_type = supplied_products`, and therefore follow ordinary inventory movements and the material purchasing cycle like other materials. Trade-offs: the product purchasing path is not applied as designed, and these items cannot use product units or serial tracking. This placement is temporary; the intent is to restore supplied products to the product lifecycle and product purchasing path later. One-time seed helper: `scripts/others/create-supplied-products-from-imported.ts` (active imported products → `supplied_products` materials).
+
+**Note (unplanned):** `tools_and_equipment` is a material type today and uses traditional stock movements. Longer term they likely need a custody / asset lifecycle separate from ordinary inventory issues (possibly a dedicated table). No design or schedule yet — do not invent a special path until planned.
 
 - `materials.code` — random unique 6-digit string (`100000`–`999999`) generated on create; omit from create/update DTOs; immutable
 - `materials.sub_category_id` — must exist in `material_category_subs` on create/update
