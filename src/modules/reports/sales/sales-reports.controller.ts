@@ -13,7 +13,7 @@ export class SalesReportsController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_SALES_CONTRACTS_SUMMARY_REPORT)
   @ApiBearerAuth()
-  getContractsSummary(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.getContractsSummary({ from, to });
+  getContractsSummary(@Query('from') from?: string, @Query('to') to?: string, @Query('sort') sort?: string) {
+    return this.service.getContractsSummary({ from, to, sort });
   }
 }

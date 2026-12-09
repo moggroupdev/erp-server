@@ -12,17 +12,22 @@ const TOP_MATERIALS_LIMIT = 10;
 const ORIGIN_VALUES = ['offer', 'preview', 'inquiry_only', 'legacy'] as const;
 type ContractOrigin = (typeof ORIGIN_VALUES)[number];
 
+const TOP_SORT_VALUES = ['quantity', 'amount', 'contracts'] as const;
+type TopSort = (typeof TOP_SORT_VALUES)[number];
+
 const pricedAmount = sql<number>`coalesce(sum(${contracts.totalAmount}), 0)`;
 const unpricedCount = sql<number>`count(*) filter (where ${contracts.totalAmount} is null)`;
 const lineAmountSum = sql<number>`coalesce(sum(${contractItems.quantity} * ${contractItems.unitPrice}), 0)`;
 const lineQuantitySum = sql<number>`coalesce(sum(${contractItems.quantity}), 0)`;
 const unpricedLineCount = sql<number>`count(*) filter (where ${contractItems.unitPrice} is null)`;
+const contractCountExpr = countDistinct(contracts.id);
 
 @Injectable()
 export class SalesReportsService {
   constructor(@Inject(DRIZZLE) private db: DrizzleDB) {}
 
-  public async getContractsSummary(params: { from?: string; to?: string }) {
+  public async getContractsSummary(params: { from?: string; to?: string; sort?: string }) {
+    const sort = this.resolveTopSort(params.sort);
     const dateRange = this.buildDateRange(params.from, params.to);
     const where = this.contractsWhere(dateRange);
     const activeLinesWhere = this.activeLinesWhere(dateRange);
@@ -34,9 +39,9 @@ export class SalesReportsService {
         this.getByOrigin(where),
         this.getByLineKind(activeLinesWhere),
         this.getTopCustomers(where),
-        this.getTopProducts(activeLinesWhere),
-        this.getTopSuppliedProducts(activeLinesWhere),
-        this.getTopMaterials(activeLinesWhere),
+        this.getTopProducts(activeLinesWhere, sort),
+        this.getTopSuppliedProducts(activeLinesWhere, sort),
+        this.getTopMaterials(activeLinesWhere, sort),
       ]);
 
     return {
@@ -48,7 +53,25 @@ export class SalesReportsService {
       topProducts,
       topSuppliedProducts,
       topMaterials,
+      sort,
     };
+  }
+
+  private resolveTopSort(sort?: string): TopSort {
+    if (sort === 'amount' || sort === 'contracts') return sort;
+    return 'quantity';
+  }
+
+  private topRankingOrderBy(sort: TopSort, titleColumn: typeof products.title | typeof materials.title) {
+    switch (sort) {
+      case 'amount':
+        return [desc(lineAmountSum), desc(lineQuantitySum), desc(contractCountExpr), asc(titleColumn)] as const;
+      case 'contracts':
+        return [desc(contractCountExpr), desc(lineQuantitySum), desc(lineAmountSum), asc(titleColumn)] as const;
+      case 'quantity':
+      default:
+        return [desc(lineQuantitySum), desc(lineAmountSum), desc(contractCountExpr), asc(titleColumn)] as const;
+    }
   }
 
   private buildDateRange(from?: string, to?: string): { from?: Date; to?: Date } {
@@ -301,7 +324,7 @@ export class SalesReportsService {
     }));
   }
 
-  private async getTopProducts(activeLinesWhere: SQL) {
+  private async getTopProducts(activeLinesWhere: SQL, sort: TopSort) {
     const where = and(
       activeLinesWhere,
       eq(contractItems.itemType, LINE_ITEM_TYPES.PRODUCT),
@@ -313,7 +336,7 @@ export class SalesReportsService {
         productCode: products.code,
         productTitle: products.title,
         lineCount: count(),
-        contractCount: countDistinct(contracts.id),
+        contractCount: contractCountExpr,
         totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
@@ -323,7 +346,7 @@ export class SalesReportsService {
       .innerJoin(products, eq(contractItems.productCode, products.code))
       .where(where)
       .groupBy(products.code, products.title)
-      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(products.title))
+      .orderBy(...this.topRankingOrderBy(sort, products.title))
       .limit(TOP_PRODUCTS_LIMIT);
 
     return rows.map((row) => ({
@@ -337,7 +360,7 @@ export class SalesReportsService {
     }));
   }
 
-  private async getTopSuppliedProducts(activeLinesWhere: SQL) {
+  private async getTopSuppliedProducts(activeLinesWhere: SQL, sort: TopSort) {
     const where = and(
       activeLinesWhere,
       eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
@@ -350,7 +373,7 @@ export class SalesReportsService {
         materialCode: materials.code,
         materialTitle: materials.title,
         lineCount: count(),
-        contractCount: countDistinct(contracts.id),
+        contractCount: contractCountExpr,
         totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
@@ -360,7 +383,7 @@ export class SalesReportsService {
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
       .where(where)
       .groupBy(materials.code, materials.title)
-      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(materials.title))
+      .orderBy(...this.topRankingOrderBy(sort, materials.title))
       .limit(TOP_SUPPLIED_PRODUCTS_LIMIT);
 
     return rows.map((row) => ({
@@ -374,7 +397,7 @@ export class SalesReportsService {
     }));
   }
 
-  private async getTopMaterials(activeLinesWhere: SQL) {
+  private async getTopMaterials(activeLinesWhere: SQL, sort: TopSort) {
     const where = and(
       activeLinesWhere,
       eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
@@ -386,9 +409,8 @@ export class SalesReportsService {
       .select({
         materialCode: materials.code,
         materialTitle: materials.title,
-        materialType: materials.materialType,
         lineCount: count(),
-        contractCount: countDistinct(contracts.id),
+        contractCount: contractCountExpr,
         totalQuantity: lineQuantitySum,
         totalAmount: lineAmountSum,
         unpricedLineCount,
@@ -397,14 +419,13 @@ export class SalesReportsService {
       .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
       .where(where)
-      .groupBy(materials.code, materials.title, materials.materialType)
-      .orderBy(desc(lineAmountSum), desc(lineQuantitySum), desc(count()), asc(materials.title))
+      .groupBy(materials.code, materials.title)
+      .orderBy(...this.topRankingOrderBy(sort, materials.title))
       .limit(TOP_MATERIALS_LIMIT);
 
     return rows.map((row) => ({
       materialCode: row.materialCode,
       materialTitle: row.materialTitle,
-      materialType: row.materialType,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
       totalQuantity: Number(row.totalQuantity),
