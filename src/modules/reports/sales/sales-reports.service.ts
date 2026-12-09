@@ -451,19 +451,55 @@ export class SalesReportsService {
     }));
   }
 
-  public async getItemSales(params: { from?: string; to?: string; sort?: string }) {
+  public async getItemSales(params: {
+    from?: string;
+    to?: string;
+    sort?: string;
+    mainCategoryId?: string;
+    subCategoryId?: string;
+    scope?: string;
+  }) {
     const sort = this.resolveTopSort(params.sort);
+    const scope = this.resolveItemSalesScope(params.scope);
+    const categoryFilters = {
+      mainCategoryId: params.mainCategoryId?.trim() || undefined,
+      subCategoryId: params.subCategoryId?.trim() || undefined,
+    };
     const dateRange = this.buildDateRange(params.from, params.to);
     const activeLinesWhere = this.activeLinesWhere(dateRange);
+    const includeProducts = scope === 'all' || scope === 'product';
+    const includeSupplied = scope === 'all' || scope === 'supplied_product';
+    const includeMaterials = scope === 'all' || scope === 'material';
 
-    const [byKind, byMainCategory, bySubCategory, productsList, suppliedProducts, materialsList] = await Promise.all([
-      this.getItemSalesByKind(activeLinesWhere),
-      this.getItemSalesByMainCategory(activeLinesWhere, sort),
-      this.getItemSalesBySubCategory(activeLinesWhere, sort),
-      this.getItemSalesProducts(activeLinesWhere, sort),
-      this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS]),
-      this.getItemSalesMaterials(activeLinesWhere, sort, [...WAREHOUSE_MATERIAL_TYPES]),
+    const [
+      productKind,
+      suppliedKind,
+      materialKind,
+      byMainCategory,
+      bySubCategory,
+      productsList,
+      suppliedProducts,
+      materialsList,
+    ] = await Promise.all([
+      includeProducts ? this.getItemSalesProductKindStats(activeLinesWhere, categoryFilters) : Promise.resolve(null),
+      includeSupplied ? this.getItemSalesMaterialKindStats(activeLinesWhere, 'supplied') : Promise.resolve(null),
+      includeMaterials ? this.getItemSalesMaterialKindStats(activeLinesWhere, 'warehouse') : Promise.resolve(null),
+      includeProducts ? this.getItemSalesByMainCategory(activeLinesWhere, sort, categoryFilters) : Promise.resolve([]),
+      includeProducts ? this.getItemSalesBySubCategory(activeLinesWhere, sort, categoryFilters) : Promise.resolve([]),
+      includeProducts ? this.getItemSalesProducts(activeLinesWhere, sort, categoryFilters) : Promise.resolve([]),
+      includeSupplied
+        ? this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS])
+        : Promise.resolve([]),
+      includeMaterials
+        ? this.getItemSalesMaterials(activeLinesWhere, sort, [...WAREHOUSE_MATERIAL_TYPES])
+        : Promise.resolve([]),
     ]);
+
+    const byKind = [
+      ...(productKind ? [productKind] : []),
+      ...(suppliedKind ? [suppliedKind] : []),
+      ...(materialKind ? [materialKind] : []),
+    ];
 
     return {
       byKind,
@@ -473,7 +509,15 @@ export class SalesReportsService {
       suppliedProducts,
       materials: materialsList,
       sort,
+      scope,
+      mainCategoryId: categoryFilters.mainCategoryId ?? null,
+      subCategoryId: categoryFilters.subCategoryId ?? null,
     };
+  }
+
+  private resolveItemSalesScope(scope?: string): 'all' | 'product' | 'supplied_product' | 'material' {
+    if (scope === 'product' || scope === 'supplied_product' || scope === 'material') return scope;
+    return 'all';
   }
 
   public async getProductHistory(params: { productCode: string; from?: string; to?: string }) {
@@ -570,72 +614,98 @@ export class SalesReportsService {
     };
   }
 
-  private async getItemSalesByKind(activeLinesWhere: SQL) {
-    const isProduct = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.PRODUCT}`;
-    const isSuppliedProduct = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.MATERIAL} and ${materials.materialType} = ${MATERIAL_TYPES.SUPPLIED_PRODUCTS}`;
-    const isMaterial = sql`${contractItems.itemType} = ${LINE_ITEM_TYPES.MATERIAL} and ${materials.materialType} is distinct from ${MATERIAL_TYPES.SUPPLIED_PRODUCTS}`;
-
-    const [row] = await this.db
+  private async getItemSalesProductKindStats(
+    activeLinesWhere: SQL,
+    categoryFilters: { mainCategoryId?: string; subCategoryId?: string },
+  ) {
+    const where = this.productLinesWhere(activeLinesWhere, categoryFilters);
+    const query = this.db
       .select({
-        productLineCount: sql<number>`count(*) filter (where ${isProduct})`,
-        productContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isProduct})`,
-        productTotalQuantity: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} else null end), 0)`,
-        productTotalAmount: sql<number>`coalesce(sum(case when ${isProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
-        productUnpricedLineCount: sql<number>`count(*) filter (where ${isProduct} and ${contractItems.unitPrice} is null)`,
-        suppliedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct})`,
-        suppliedContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isSuppliedProduct})`,
-        suppliedTotalQuantity: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} else null end), 0)`,
-        suppliedTotalAmount: sql<number>`coalesce(sum(case when ${isSuppliedProduct} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
-        suppliedUnpricedLineCount: sql<number>`count(*) filter (where ${isSuppliedProduct} and ${contractItems.unitPrice} is null)`,
-        materialLineCount: sql<number>`count(*) filter (where ${isMaterial})`,
-        materialContractCount: sql<number>`count(distinct ${contracts.id}) filter (where ${isMaterial})`,
-        materialTotalQuantity: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} else null end), 0)`,
-        materialTotalAmount: sql<number>`coalesce(sum(case when ${isMaterial} then ${contractItems.quantity} * ${contractItems.unitPrice} else null end), 0)`,
-        materialUnpricedLineCount: sql<number>`count(*) filter (where ${isMaterial} and ${contractItems.unitPrice} is null)`,
+        lineCount: count(),
+        contractCount: contractCountExpr,
+        totalQuantity: lineQuantitySum,
+        totalAmount: lineAmountSum,
+        unpricedLineCount,
       })
       .from(contractItems)
       .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
-      .leftJoin(materials, eq(contractItems.materialCode, materials.code))
-      .where(activeLinesWhere);
+      .innerJoin(products, eq(contractItems.productCode, products.code))
+      .innerJoin(productCategorySubs, eq(products.subCategoryId, productCategorySubs.id))
+      .innerJoin(productCategoryMains, eq(productCategorySubs.mainCategoryId, productCategoryMains.id))
+      .where(where);
 
-    return [
-      {
-        kind: 'product' as const,
-        lineCount: Number(row?.productLineCount ?? 0),
-        contractCount: Number(row?.productContractCount ?? 0),
-        totalQuantity: Number(row?.productTotalQuantity ?? 0),
-        totalAmount: Number(row?.productTotalAmount ?? 0),
-        unpricedLineCount: Number(row?.productUnpricedLineCount ?? 0),
-      },
-      {
-        kind: 'supplied_product' as const,
-        lineCount: Number(row?.suppliedLineCount ?? 0),
-        contractCount: Number(row?.suppliedContractCount ?? 0),
-        totalQuantity: Number(row?.suppliedTotalQuantity ?? 0),
-        totalAmount: Number(row?.suppliedTotalAmount ?? 0),
-        unpricedLineCount: Number(row?.suppliedUnpricedLineCount ?? 0),
-      },
-      {
-        kind: 'material' as const,
-        lineCount: Number(row?.materialLineCount ?? 0),
-        contractCount: Number(row?.materialContractCount ?? 0),
-        totalQuantity: Number(row?.materialTotalQuantity ?? 0),
-        totalAmount: Number(row?.materialTotalAmount ?? 0),
-        unpricedLineCount: Number(row?.materialUnpricedLineCount ?? 0),
-      },
-    ];
+    const [row] = await query;
+
+    return {
+      kind: 'product' as const,
+      lineCount: Number(row?.lineCount ?? 0),
+      contractCount: Number(row?.contractCount ?? 0),
+      totalQuantity: Number(row?.totalQuantity ?? 0),
+      totalAmount: Number(row?.totalAmount ?? 0),
+      unpricedLineCount: Number(row?.unpricedLineCount ?? 0),
+    };
   }
 
-  private productLinesWhere(activeLinesWhere: SQL) {
-    return and(
+  private async getItemSalesMaterialKindStats(activeLinesWhere: SQL, mode: 'supplied' | 'warehouse') {
+    const materialCondition =
+      mode === 'supplied'
+        ? eq(materials.materialType, MATERIAL_TYPES.SUPPLIED_PRODUCTS)
+        : sql`${materials.materialType} is distinct from ${MATERIAL_TYPES.SUPPLIED_PRODUCTS}`;
+
+    const where = and(
+      activeLinesWhere,
+      eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
+      materialCondition,
+      sql`${contractItems.materialCode} is not null`,
+    )!;
+
+    const [row] = await this.db
+      .select({
+        lineCount: count(),
+        contractCount: contractCountExpr,
+        totalQuantity: lineQuantitySum,
+        totalAmount: lineAmountSum,
+        unpricedLineCount,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(where);
+
+    return {
+      kind: (mode === 'supplied' ? 'supplied_product' : 'material') as 'supplied_product' | 'material',
+      lineCount: Number(row?.lineCount ?? 0),
+      contractCount: Number(row?.contractCount ?? 0),
+      totalQuantity: Number(row?.totalQuantity ?? 0),
+      totalAmount: Number(row?.totalAmount ?? 0),
+      unpricedLineCount: Number(row?.unpricedLineCount ?? 0),
+    };
+  }
+
+  private productLinesWhere(
+    activeLinesWhere: SQL,
+    categoryFilters: { mainCategoryId?: string; subCategoryId?: string } = {},
+  ) {
+    const conditions: SQL[] = [
       activeLinesWhere,
       eq(contractItems.itemType, LINE_ITEM_TYPES.PRODUCT),
       sql`${contractItems.productCode} is not null`,
-    )!;
+    ];
+    if (categoryFilters.mainCategoryId) {
+      conditions.push(eq(productCategoryMains.id, categoryFilters.mainCategoryId));
+    }
+    if (categoryFilters.subCategoryId) {
+      conditions.push(eq(productCategorySubs.id, categoryFilters.subCategoryId));
+    }
+    return and(...conditions)!;
   }
 
-  private async getItemSalesByMainCategory(activeLinesWhere: SQL, sort: TopSort) {
-    const where = this.productLinesWhere(activeLinesWhere);
+  private async getItemSalesByMainCategory(
+    activeLinesWhere: SQL,
+    sort: TopSort,
+    categoryFilters: { mainCategoryId?: string; subCategoryId?: string },
+  ) {
+    const where = this.productLinesWhere(activeLinesWhere, categoryFilters);
     const productCountExpr = countDistinct(products.code);
 
     const rows = await this.db
@@ -670,8 +740,12 @@ export class SalesReportsService {
     }));
   }
 
-  private async getItemSalesBySubCategory(activeLinesWhere: SQL, sort: TopSort) {
-    const where = this.productLinesWhere(activeLinesWhere);
+  private async getItemSalesBySubCategory(
+    activeLinesWhere: SQL,
+    sort: TopSort,
+    categoryFilters: { mainCategoryId?: string; subCategoryId?: string },
+  ) {
+    const where = this.productLinesWhere(activeLinesWhere, categoryFilters);
     const productCountExpr = countDistinct(products.code);
 
     const rows = await this.db
@@ -725,8 +799,12 @@ export class SalesReportsService {
     }
   }
 
-  private async getItemSalesProducts(activeLinesWhere: SQL, sort: TopSort) {
-    const where = this.productLinesWhere(activeLinesWhere);
+  private async getItemSalesProducts(
+    activeLinesWhere: SQL,
+    sort: TopSort,
+    categoryFilters: { mainCategoryId?: string; subCategoryId?: string },
+  ) {
+    const where = this.productLinesWhere(activeLinesWhere, categoryFilters);
 
     const rows = await this.db
       .select({

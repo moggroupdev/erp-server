@@ -21,8 +21,15 @@ export class SalesReportsController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_SALES_ITEM_SALES_REPORT)
   @ApiBearerAuth()
-  getItemSales(@Query('from') from?: string, @Query('to') to?: string, @Query('sort') sort?: string) {
-    return this.service.getItemSales({ from, to, sort });
+  getItemSales(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('sort') sort?: string,
+    @Query('mainCategoryId') mainCategoryId?: string,
+    @Query('subCategoryId') subCategoryId?: string,
+    @Query('scope') scope?: string,
+  ) {
+    return this.service.getItemSales({ from, to, sort, mainCategoryId, subCategoryId, scope });
   }
 
   @Get('product-history')
