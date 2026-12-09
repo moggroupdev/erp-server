@@ -128,7 +128,7 @@ For catalog items sourced from outside suppliers rather than built in-house, Pur
 
 Whether a unit was manufactured internally or received from a supplier, it eventually moves toward the customer. Each delivery and installation is tied to one contract review; the visit address comes from that contract review's delivery address when one is set, and is the factory when it is not. A delivery may include product units and material quantities (`delivery_material_items`) for the same contract. When multiple tasks travel on the same vehicle, they are grouped into a trip — a preview, delivery, installation, or maintenance visit to different addresses can share one trip.
 
-Customer reception is recorded separately when the customer physically receives units — at the factory, after delivery, or after installation. That handover starts the 1-year warranty period for each product unit. When every product unit is received, every material line is fully delivered, and the project is accepted, the contract review is marked complete.
+Customer reception is recorded separately when the customer physically receives units and material quantities — at the factory, after delivery, or after installation. Product units go on `customer_reception_items` (that handover starts the 1-year warranty). Material quantities go on `customer_reception_material_items`. When every product unit is received, every material line is fully delivered, and the project is accepted, the contract review is marked complete.
 
 ### After-Sales Maintenance
 

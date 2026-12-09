@@ -690,6 +690,11 @@ BEGIN
       parent_record_id := p_row->>'customer_reception_id';
       root_table_name := 'customer_receptions';
       root_record_id := parent_record_id;
+    WHEN 'customer_reception_material_items' THEN
+      parent_table_name := 'customer_receptions';
+      parent_record_id := p_row->>'customer_reception_id';
+      root_table_name := 'customer_receptions';
+      root_record_id := parent_record_id;
 
     -- Requests for quotation
     WHEN 'request_for_quotation_items' THEN

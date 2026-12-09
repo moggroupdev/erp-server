@@ -1,15 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import {
-  pgTable,
-  uuid,
-  text,
-  timestamp,
-  index,
-  check,
-  unique,
-  uniqueIndex,
-  type AnyPgColumn,
-} from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, index, check, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   numeric,
   createdAt,
@@ -28,6 +18,7 @@ import { inquiries } from './inquiries';
 import { previews } from './previews';
 import { offers } from './offers';
 import { users } from './users';
+import { customerReceptionMaterialItems } from './customer-receptions';
 import { deliveries, deliveryMaterialItems } from './deliveries';
 import { installations } from './installations';
 import { productUnits } from './product-units';
@@ -142,7 +133,6 @@ export const contractItems = pgTable(
     index('contract_items_created_by_idx').on(table.createdBy),
     index('contract_items_cancelled_at_idx').on(table.cancelledAt),
     index('contract_items_previous_version_id_idx').on(table.previousVersionId),
-    unique('contract_items_id_item_type_unique').on(table.id, table.itemType),
     uniqueIndex('contract_items_active_material_unique')
       .on(table.contractId, table.materialCode)
       .where(sql`${table.materialCode} IS NOT NULL AND ${table.cancelledAt} IS NULL`),
@@ -229,4 +219,5 @@ export const contractItemsRelations = relations(contractItems, ({ one, many }) =
   productPurchaseOrderItems: many(productPurchaseOrderItems),
   materialPurchaseRequisitionItemAllocations: many(materialPurchaseRequisitionItemContractItems),
   deliveryMaterialItems: many(deliveryMaterialItems),
+  customerReceptionMaterialItems: many(customerReceptionMaterialItems),
 }));
