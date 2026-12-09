@@ -301,6 +301,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - `preview_items` stays product-only
 - Any non-deleted material may be sold. Offer/contract `discount_pct` applies to material lines the same as product lines
 - `product_units` / `product_purchase_order_items` / `delivery_material_items` / `customer_reception_material_items` reference `contract_items.id` with a plain FK; the product-vs-material line check is `@APP_CHECKED` in the service
+- **UI classification (app-only):** sales UIs split lines into Product, Material, and Supplied product. Supplied-product lines stay `item_type = material` with `materials.material_type = supplied_products`; warehouse Material lines use the other four material types. Fulfillment is unchanged (stock issue / `delivery_material_items` / receptions). Contract GET exposes `material.materialType` so the client can classify. Future inquiry/offer UIs should use the same three-way split; do not add a third `line_item_type`
 
 ### Contract reviews
 

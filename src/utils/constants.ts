@@ -358,9 +358,7 @@ export const SUPPLIER_QUOTATION_EMAIL_STATUSES = Object.fromEntries(
 
 export const LINE_ITEM_TYPE_VALUES = ['product', 'material'] as const;
 
-export const LINE_ITEM_TYPES = Object.fromEntries(
-  LINE_ITEM_TYPE_VALUES.map((type) => [type.toUpperCase(), type]),
-) as {
+export const LINE_ITEM_TYPES = Object.fromEntries(LINE_ITEM_TYPE_VALUES.map((type) => [type.toUpperCase(), type])) as {
   [K in Uppercase<(typeof LINE_ITEM_TYPE_VALUES)[number]>]: Lowercase<K>;
 };
 

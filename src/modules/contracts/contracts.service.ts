@@ -204,7 +204,7 @@ export class ContractsService {
             productDimension: {
               columns: { id: true, length: true, depth: true, diameter: true, height: true },
             },
-            material: { columns: { code: true, title: true, unitOfMeasurement: true } },
+            material: { columns: { code: true, title: true, unitOfMeasurement: true, materialType: true } },
             productUnits: {
               columns: {
                 id: true,
