@@ -6,6 +6,7 @@ import { LINE_ITEM_TYPES, MATERIAL_TYPES } from 'src/utils/constants';
 
 const TOP_CUSTOMERS_LIMIT = 10;
 const TOP_PRODUCTS_LIMIT = 10;
+const TOP_SUPPLIED_PRODUCTS_LIMIT = 10;
 const TOP_MATERIALS_LIMIT = 10;
 
 const ORIGIN_VALUES = ['offer', 'preview', 'inquiry_only', 'legacy'] as const;
@@ -25,17 +26,28 @@ export class SalesReportsService {
     const where = this.contractsWhere(dateRange);
     const activeLinesWhere = this.activeLinesWhere(dateRange);
 
-    const [overview, byMonth, byOrigin, byLineKind, topCustomers, topProducts, topMaterials] = await Promise.all([
-      this.getOverview(where, dateRange),
-      this.getByMonth(where),
-      this.getByOrigin(where),
-      this.getByLineKind(activeLinesWhere),
-      this.getTopCustomers(where),
-      this.getTopProducts(activeLinesWhere),
-      this.getTopMaterials(activeLinesWhere),
-    ]);
+    const [overview, byMonth, byOrigin, byLineKind, topCustomers, topProducts, topSuppliedProducts, topMaterials] =
+      await Promise.all([
+        this.getOverview(where, dateRange),
+        this.getByMonth(where),
+        this.getByOrigin(where),
+        this.getByLineKind(activeLinesWhere),
+        this.getTopCustomers(where),
+        this.getTopProducts(activeLinesWhere),
+        this.getTopSuppliedProducts(activeLinesWhere),
+        this.getTopMaterials(activeLinesWhere),
+      ]);
 
-    return { overview, byMonth, byOrigin, byLineKind, topCustomers, topProducts, topMaterials };
+    return {
+      overview,
+      byMonth,
+      byOrigin,
+      byLineKind,
+      topCustomers,
+      topProducts,
+      topSuppliedProducts,
+      topMaterials,
+    };
   }
 
   private buildDateRange(from?: string, to?: string): { from?: Date; to?: Date } {
@@ -316,10 +328,46 @@ export class SalesReportsService {
     }));
   }
 
+  private async getTopSuppliedProducts(activeLinesWhere: SQL) {
+    const where = and(
+      activeLinesWhere,
+      eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
+      eq(materials.materialType, MATERIAL_TYPES.SUPPLIED_PRODUCTS),
+      sql`${contractItems.materialCode} is not null`,
+    );
+
+    const rows = await this.db
+      .select({
+        materialCode: materials.code,
+        materialTitle: materials.title,
+        lineCount: count(),
+        contractCount: countDistinct(contracts.id),
+        totalAmount: lineAmountSum,
+        unpricedLineCount,
+      })
+      .from(contractItems)
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(where)
+      .groupBy(materials.code, materials.title)
+      .orderBy(desc(lineAmountSum), desc(count()), asc(materials.title))
+      .limit(TOP_SUPPLIED_PRODUCTS_LIMIT);
+
+    return rows.map((row) => ({
+      materialCode: row.materialCode,
+      materialTitle: row.materialTitle,
+      lineCount: Number(row.lineCount),
+      contractCount: Number(row.contractCount),
+      totalAmount: Number(row.totalAmount),
+      unpricedLineCount: Number(row.unpricedLineCount),
+    }));
+  }
+
   private async getTopMaterials(activeLinesWhere: SQL) {
     const where = and(
       activeLinesWhere,
       eq(contractItems.itemType, LINE_ITEM_TYPES.MATERIAL),
+      sql`${materials.materialType} is distinct from ${MATERIAL_TYPES.SUPPLIED_PRODUCTS}`,
       sql`${contractItems.materialCode} is not null`,
     );
 
