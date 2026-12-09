@@ -8,6 +8,8 @@ import { PurchasingMaterialsReportsController } from './purchasing-materials/pur
 import { PurchasingMaterialsReportsService } from './purchasing-materials/purchasing-materials-reports.service';
 import { ProductionReportsController } from './production/production-reports.controller';
 import { ProductionReportsService } from './production/production-reports.service';
+import { SalesReportsController } from './sales/sales-reports.controller';
+import { SalesReportsService } from './sales/sales-reports.service';
 
 @Module({
   imports: [DatabaseModule],
@@ -16,12 +18,14 @@ import { ProductionReportsService } from './production/production-reports.servic
     PurchasingMaterialsReportsController,
     AccountingReportsController,
     ProductionReportsController,
+    SalesReportsController,
   ],
   providers: [
     MaterialsReportsService,
     PurchasingMaterialsReportsService,
     AccountingReportsService,
     ProductionReportsService,
+    SalesReportsService,
   ],
 })
 export class ReportsModule {}

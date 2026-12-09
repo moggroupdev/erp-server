@@ -93,6 +93,7 @@ export const PERMISSION_VALUES = [
   'read_material_purchasing_requisition_history_report',
   'read_accounting_supplier_invoices_report',
   'read_product_bom_follow_up_report',
+  'read_sales_contracts_summary_report',
   'add_product',
   'read_products',
   'update_product',
