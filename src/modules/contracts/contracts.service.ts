@@ -162,8 +162,29 @@ export class ContractsService {
   ) {}
 
   public async list(queryParams: QueryParams) {
+    return this.listContracts(queryParams);
+  }
+
+  /** Contract reviews that have an active line for this product. */
+  public async listByProduct(code: string, queryParams: QueryParams) {
+    const productCode = await this.assertProductExists(code);
+    return this.listContracts(queryParams, [
+      this.contractsWithActiveItem(eq(contractItems.productCode, productCode)),
+    ]);
+  }
+
+  /** Contract reviews that have an active line for this material. */
+  public async listByMaterial(code: string, queryParams: QueryParams) {
+    const materialCode = await this.assertMaterialExists(code);
+    return this.listContracts(queryParams, [
+      this.contractsWithActiveItem(eq(contractItems.materialCode, materialCode)),
+    ]);
+  }
+
+  private async listContracts(queryParams: QueryParams, extraConditions: SQL[] = []) {
     const status = typeof queryParams.status === 'string' ? queryParams.status : undefined;
     const statusCondition = this.statusCondition(status);
+    const additionalConditions = statusCondition ? [...extraConditions, statusCondition] : extraConditions;
 
     const listed = await this.queryBuilderService.execute(contracts, queryParams, {
       filtering: true,
@@ -171,7 +192,7 @@ export class ContractsService {
       fieldLimiting: true,
       sorting: true,
       pagination: true,
-      additionalConditions: statusCondition ? [statusCondition] : undefined,
+      additionalConditions: additionalConditions.length > 0 ? additionalConditions : undefined,
       withRelations: {
         customer: { columns: CUSTOMER_COLUMNS },
         createdBy: { columns: USER_COLUMNS },
@@ -185,6 +206,55 @@ export class ContractsService {
         totalAmount: row.totalAmount == null ? row.totalAmount : toNumber(row.totalAmount),
       })),
     };
+  }
+
+  // Cancelled lines are amendments, so they do not keep a contract review on the item page.
+  private contractsWithActiveItem(itemMatch: SQL) {
+    return inArray(
+      contracts.id,
+      this.db
+        .select({ id: contractItems.contractId })
+        .from(contractItems)
+        .where(and(itemMatch, isNull(contractItems.cancelledAt))),
+    );
+  }
+
+  private async assertProductExists(code: string) {
+    const productCode = code.trim();
+    if (!productCode) {
+      throw new NotFoundException(translate('Product code is required.', 'كود المنتج مطلوب.'));
+    }
+
+    const product = await this.db.query.products.findFirst({
+      where: eq(products.code, productCode),
+      columns: { code: true },
+    });
+    if (!product) {
+      throw new NotFoundException(
+        translate(`Product with code ${productCode} does not exist.`, `لا يوجد منتج بالكود ${productCode}.`),
+      );
+    }
+
+    return productCode;
+  }
+
+  private async assertMaterialExists(code: string) {
+    const materialCode = code.trim();
+    if (!materialCode) {
+      throw new NotFoundException(translate('Material code is required.', 'كود المادة مطلوب.'));
+    }
+
+    const material = await this.db.query.materials.findFirst({
+      where: eq(materials.code, materialCode),
+      columns: { code: true },
+    });
+    if (!material) {
+      throw new NotFoundException(
+        translate(`Material with code ${materialCode} does not exist.`, `لا توجد مادة بالكود ${materialCode}.`),
+      );
+    }
+
+    return materialCode;
   }
 
   public async get(id: string) {
