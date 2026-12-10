@@ -13,6 +13,7 @@ import { UpdateLegacyIssuePermitDto } from './dto/update-legacy-issue-permit.dto
 import { UpdateLegacyIssuePermitItemDto } from './dto/update-legacy-issue-permit-item.dto';
 import { ReorderLegacyIssuePermitItemsDto } from './dto/reorder-legacy-issue-permit-items.dto';
 import { ListLegacyIssuePermitPrintFiltersQueryDto } from './dto/list-print-filters-query.dto';
+import { LookupSstHeaderQueryDto } from './dto/lookup-sst-header-query.dto';
 import { CancelLegacyIssuePermitDto } from './dto/cancel-legacy-issue-permit.dto';
 
 @Controller('legacy-issue-permits')
@@ -50,6 +51,14 @@ export class LegacyIssuePermitsController {
   @ApiBearerAuth()
   listWithEmptyItems(@Query() query: ListLegacyIssuePermitPrintFiltersQueryDto) {
     return this.legacyIssuePermitsService.listWithEmptyItems(query);
+  }
+
+  @Get('sst-header')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.LOOKUP_LEGACY_ISSUE_PERMIT_SST_HEADER)
+  @ApiBearerAuth()
+  lookupSstHeader(@Query() query: LookupSstHeaderQueryDto) {
+    return this.legacyIssuePermitsService.lookupSstHeader(query.issuePermitNumber);
   }
 
   @Get(':id/neighbors')

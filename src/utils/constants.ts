@@ -129,6 +129,7 @@ export const PERMISSION_VALUES = [
   'update_request_for_quotation',
   'add_legacy_issue_permit',
   'read_legacy_issue_permits',
+  'lookup_legacy_issue_permit_sst_header',
   'update_legacy_issue_permit',
   'cancel_legacy_issue_permit',
   'restore_legacy_issue_permit',
