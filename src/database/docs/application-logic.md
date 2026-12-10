@@ -269,6 +269,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
   - `true`: `quantity_required` = 0 and `legacy_quantity` > 0
   - DB check `psb_no_longer_used_check`. The same rule is rejected with `BadRequestException` on BOM create, append, update, and replace-department. An omitted flag is treated as false.
   - Costing and suggested price still sum `quantity_required`, so a retired line contributes 0. Bringing the material back updates the same row (clear the flag and set a new quantity); the unique key is `(product_dimension_id, material_code, production_sub_department)`.
+  - `POST /boms/:dimensionId/copy-from` copies every source line into an empty target dimension, including retired lines and their `legacy_quantity` / `no_longer_used` values (notes are not copied).
 - `product_standard_boms.mm_sourcing_type` (`@APP_CHECKED`):
   - Nullable enum: `purchased` | `internally_manufactured` | `externally_manufactured`
   - Non-null **iff** the line's material has `materials.material_type = 'manufactured_material'`; must be null for raw materials / spare parts / tools and equipment / supplied products
