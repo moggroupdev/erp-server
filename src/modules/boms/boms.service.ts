@@ -264,21 +264,20 @@ export class BomsService {
 
       if (existingTargetItem) {
         throw new ConflictException(
-          translate(
-            `A BOM already exists for dimension ${dimensionId}.`,
-            `توجد بالفعل قائمة مواد للمقاس ${dimensionId}.`,
-          ),
+          translate(`A BOM already exists for dimension ${dimensionId}.`, `توجد بالفعل قائمة مواد للمقاس ${dimensionId}.`),
         );
       }
 
       const sourceItems = await tx.query.productStandardBoms.findMany({
-        where: and(eq(productStandardBoms.productDimensionId, sourceDimensionId), eq(productStandardBoms.noLongerUsed, false)),
+        where: eq(productStandardBoms.productDimensionId, sourceDimensionId),
         columns: {
           materialCode: true,
           quantityRequired: true,
           unitOfMeasurementSelected: true,
           productionSubDepartment: true,
           mmSourcingType: true,
+          legacyQuantity: true,
+          noLongerUsed: true,
         },
         orderBy: [asc(productStandardBoms.productionSubDepartment), asc(productStandardBoms.materialCode)],
       });
@@ -286,8 +285,8 @@ export class BomsService {
       if (sourceItems.length === 0) {
         throw new ConflictException(
           translate(
-            `The source dimension ${sourceDimensionId} has no active BOM items to copy.`,
-            `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد فعالة لنسخها.`,
+            `The source dimension ${sourceDimensionId} has no BOM items to copy.`,
+            `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد لنسخها.`,
           ),
         );
       }
@@ -537,9 +536,7 @@ export class BomsService {
       }
 
       const updatedIds = new Set(updatedRows.map((row) => row.id));
-      const unchangedRows = existingRows.filter(
-        (row) => incomingCodes.has(row.materialCode) && !updatedIds.has(row.id),
-      );
+      const unchangedRows = existingRows.filter((row) => incomingCodes.has(row.materialCode) && !updatedIds.has(row.id));
 
       return [...unchangedRows, ...updatedRows, ...insertedRows];
     });
@@ -609,10 +606,7 @@ export class BomsService {
 
   public async deleteItem(itemId: string) {
     return await this.db.transaction(async (tx) => {
-      const [deletedItem] = await tx
-        .delete(productStandardBoms)
-        .where(eq(productStandardBoms.id, itemId))
-        .returning();
+      const [deletedItem] = await tx.delete(productStandardBoms).where(eq(productStandardBoms.id, itemId)).returning();
 
       if (!deletedItem)
         throw new NotFoundException(
@@ -765,9 +759,7 @@ export class BomsService {
   }
 
   // @APP_CHECKED - mm_sourcing_type must be non-null iff the material is a manufactured_material.
-  private async assertMmSourcingTypeForItems(
-    items: { materialCode: string; mmSourcingType?: MmSourcingType | null }[],
-  ) {
+  private async assertMmSourcingTypeForItems(items: { materialCode: string; mmSourcingType?: MmSourcingType | null }[]) {
     if (items.length === 0) return;
 
     const materialCodes = [...new Set(items.map((item) => item.materialCode))];
@@ -783,10 +775,7 @@ export class BomsService {
 
       if (!materialType) {
         throw new NotFoundException(
-          translate(
-            `Material with code ${item.materialCode} does not exist.`,
-            `لا توجد مادة بالكود ${item.materialCode}.`,
-          ),
+          translate(`Material with code ${item.materialCode} does not exist.`, `لا توجد مادة بالكود ${item.materialCode}.`),
         );
       }
 
@@ -935,10 +924,7 @@ export class BomsService {
       .from(outsourcingOrderItems)
       .innerJoin(outsourcingOrders, eq(outsourcingOrderItems.outsourcingOrderId, outsourcingOrders.id))
       .where(
-        and(
-          inArray(outsourcingOrderItems.manufacturedMaterialCode, materialCodes),
-          isNull(outsourcingOrders.cancelledAt),
-        ),
+        and(inArray(outsourcingOrderItems.manufacturedMaterialCode, materialCodes), isNull(outsourcingOrders.cancelledAt)),
       )
       .orderBy(outsourcingOrderItems.manufacturedMaterialCode, desc(outsourcingOrders.createdAt));
 

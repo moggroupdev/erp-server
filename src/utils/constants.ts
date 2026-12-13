@@ -93,6 +93,9 @@ export const PERMISSION_VALUES = [
   'read_material_purchasing_requisition_history_report',
   'read_accounting_supplier_invoices_report',
   'read_product_bom_follow_up_report',
+  'read_sales_contracts_summary_report',
+  'read_sales_item_sales_report',
+  'read_sales_product_history_report',
   'add_product',
   'read_products',
   'update_product',
@@ -126,6 +129,7 @@ export const PERMISSION_VALUES = [
   'update_request_for_quotation',
   'add_legacy_issue_permit',
   'read_legacy_issue_permits',
+  'lookup_legacy_issue_permit_sst_header',
   'update_legacy_issue_permit',
   'cancel_legacy_issue_permit',
   'restore_legacy_issue_permit',
@@ -352,6 +356,14 @@ export const SUPPLIER_QUOTATION_EMAIL_STATUSES = Object.fromEntries(
   SUPPLIER_QUOTATION_EMAIL_STATUS_VALUES.map((status) => [status.toUpperCase(), status]),
 ) as {
   [K in Uppercase<(typeof SUPPLIER_QUOTATION_EMAIL_STATUS_VALUES)[number]>]: Lowercase<K>;
+};
+
+// ==================== LINE_ITEM_TYPES ====================
+
+export const LINE_ITEM_TYPE_VALUES = ['product', 'material'] as const;
+
+export const LINE_ITEM_TYPES = Object.fromEntries(LINE_ITEM_TYPE_VALUES.map((type) => [type.toUpperCase(), type])) as {
+  [K in Uppercase<(typeof LINE_ITEM_TYPE_VALUES)[number]>]: Lowercase<K>;
 };
 
 // ==================== INVENTORY_TRANSACTION_TYPES ====================

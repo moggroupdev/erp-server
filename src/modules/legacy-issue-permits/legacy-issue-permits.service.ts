@@ -280,6 +280,79 @@ export class LegacyIssuePermitsService {
     return transaction;
   }
 
+  /** Highest-suffix SST header for a paper number (cancelled included). */
+  public async lookupSstHeader(paperNumberRaw: string) {
+    const paperNumber = paperNumberRaw.trim();
+    if (!paperNumber) {
+      throw new BadRequestException(
+        translate('Issue permit number is required.', 'رقم إذن الصرف مطلوب.'),
+      );
+    }
+
+    this.assertPaperNumberHasNoSuffix(paperNumber);
+
+    const escaped = this.escapeRegex(paperNumber);
+    const [maxRow] = await this.db
+      .select({
+        maxSuffix: sql<number>`coalesce(max(substring(${legacyIssuePermits.issuePermitNumber} from '.*-([0-9]+)$')::int), 0)`,
+      })
+      .from(legacyIssuePermits)
+      .where(
+        and(
+          eq(legacyIssuePermits.isSst, true),
+          sql`${legacyIssuePermits.issuePermitNumber} ~ ${'^' + escaped + '-[0-9]+$'}`,
+        ),
+      );
+
+    const maxSuffix = Number(maxRow?.maxSuffix ?? 0);
+    if (maxSuffix === 0) {
+      throw new NotFoundException(
+        translate(
+          'No SST issue permit uses this paper number.',
+          'لا يوجد إذن صرف SST بهذا الرقم.',
+        ),
+      );
+    }
+
+    const storedNumber = `${paperNumber}-${maxSuffix}`;
+    const row = await this.db.query.legacyIssuePermits.findFirst({
+      where: and(
+        eq(legacyIssuePermits.isSst, true),
+        eq(legacyIssuePermits.issuePermitNumber, storedNumber),
+      ),
+      columns: {
+        issuePermitNumber: true,
+        date: true,
+        issueOrderNumber: true,
+        issueOrderDate: true,
+        productionSubDepartment: true,
+        permitType: true,
+      },
+      with: {
+        creator: { columns: { id: true, name: true } },
+      },
+    });
+
+    if (!row) {
+      throw new NotFoundException(
+        translate(
+          'No SST issue permit uses this paper number.',
+          'لا يوجد إذن صرف SST بهذا الرقم.',
+        ),
+      );
+    }
+
+    return {
+      issuePermitNumber: row.issuePermitNumber,
+      date: row.date,
+      issueOrderNumber: row.issueOrderNumber,
+      issueOrderDate: row.issueOrderDate,
+      productionSubDepartment: row.productionSubDepartment,
+      permitType: row.permitType,
+      creator: row.creator,
+    };
+  }
+
   public async cancel(id: string, cancelDto: CancelLegacyIssuePermitDto, user: User) {
     const existing = await this.db.query.legacyIssuePermits.findFirst({
       where: eq(legacyIssuePermits.id, id),

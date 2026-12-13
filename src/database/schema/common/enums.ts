@@ -17,6 +17,7 @@ import {
   CUSTOMER_CLASSIFICATION_VALUES,
   SUPPLIER_QUOTATION_EMAIL_STATUS_VALUES,
   INVENTORY_TRANSACTION_TYPE_VALUES,
+  LINE_ITEM_TYPE_VALUES,
   PRODUCTION_SUB_DEPARTMENT_VALUES,
   LEGACY_ISSUE_PERMIT_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES,
@@ -61,6 +62,8 @@ export const supplierQuotationEmailStatusEnum = pgEnum(
 );
 
 export const inventoryTransactionTypeEnum = pgEnum('inventory_transaction_type', INVENTORY_TRANSACTION_TYPE_VALUES);
+
+export const lineItemTypeEnum = pgEnum('line_item_type', LINE_ITEM_TYPE_VALUES);
 
 export const productionSubDepartmentEnum = pgEnum('production_sub_department', PRODUCTION_SUB_DEPARTMENT_VALUES);
 

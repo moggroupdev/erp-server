@@ -1,5 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, integer, index, check } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, index, check, unique } from 'drizzle-orm/pg-core';
 import {
   createdAt,
   numeric,
@@ -8,11 +8,16 @@ import {
   negotiationPartyEnum,
   nonNegativeQuantityCheck,
   positiveQuantityCheck,
+  lineItemTypeEnum,
+  lineItemShapeConstraints,
+  materialUnitEnum,
 } from './common';
 import { inquiries } from './inquiries';
 import { contracts } from './contracts';
 import { products, productDimensions } from './products';
+import { materials } from './materials';
 import { users } from './users';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 export const offers = pgTable(
   'offers',
@@ -51,23 +56,25 @@ export const offerItems = pgTable(
     offerId: uuid('offer_id')
       .notNull()
       .references(() => offers.id),
-    productDimensionId: uuid('product_dimension_id')
-      .notNull()
-      .references(() => productDimensions.id),
-    productCode: text('product_code') // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id
-      .notNull()
-      .references(() => products.code),
+    itemType: lineItemTypeEnum('item_type').notNull().default(LINE_ITEM_TYPES.PRODUCT),
+    productDimensionId: uuid('product_dimension_id').references(() => productDimensions.id),
+    productCode: text('product_code').references(() => products.code), // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id when item_type = product
+    materialCode: text('material_code').references(() => materials.code),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected'), // @APP_CHECKED - Required for material lines; must be the material's base unit or one of its conversions
     title: text('title'),
     notes: text('notes'),
-    quantity: integer('quantity').notNull().default(1),
+    quantity: numeric('quantity').notNull().default(1),
     unitPrice: numeric('unit_price').notNull(), // @HISTORICAL_SNAPSHOT - Quoted price at offer creation
   },
   (table) => [
     index('offer_items_offer_id_idx').on(table.offerId),
     index('offer_items_product_dimension_id_idx').on(table.productDimensionId),
     index('offer_items_product_code_idx').on(table.productCode),
+    index('offer_items_material_code_idx').on(table.materialCode),
+    unique('offer_items_offer_material_unique').on(table.offerId, table.materialCode),
     positiveQuantityCheck('offer_items_quantity_positive', table.quantity),
     positiveQuantityCheck('offer_items_unit_price_positive', table.unitPrice),
+    ...lineItemShapeConstraints(table, 'offer_items'),
   ],
 );
 
@@ -122,6 +129,10 @@ export const offerItemsRelations = relations(offerItems, ({ one }) => ({
   product: one(products, {
     fields: [offerItems.productCode],
     references: [products.code],
+  }),
+  material: one(materials, {
+    fields: [offerItems.materialCode],
+    references: [materials.code],
   }),
 }));
 

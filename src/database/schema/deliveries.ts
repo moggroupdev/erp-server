@@ -1,7 +1,7 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index, check } from 'drizzle-orm/pg-core';
-import { createdAt } from './common';
-import { contracts } from './contracts';
+import { pgTable, uuid, text, timestamp, index, check, foreignKey, unique } from 'drizzle-orm/pg-core';
+import { createdAt, materialUnitEnum, numeric, positiveQuantityCheck } from './common';
+import { contracts, contractItems } from './contracts';
 import { customerReceptions } from './customer-receptions';
 import { productUnits } from './product-units';
 import { trips } from './trips';
@@ -63,6 +63,35 @@ export const deliveryItems = pgTable(
   (table) => [index('delivery_items_delivery_id_idx').on(table.deliveryId)],
 );
 
+// Material quantities shipped on a delivery. Quantity is in unit_of_measurement_selected on this row.
+export const deliveryMaterialItems = pgTable(
+  'delivery_material_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    deliveryId: uuid('delivery_id').notNull(),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a material line on the parent delivery's contract_id; cumulative qty across non-cancelled deliveries capped by net issued (base units)
+    quantity: numeric('quantity').notNull(),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions
+    notes: text('notes'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'dmi_delivery_id_fk',
+      columns: [table.deliveryId],
+      foreignColumns: [deliveries.id],
+    }),
+    foreignKey({
+      name: 'dmi_contract_item_id_fk',
+      columns: [table.contractItemId],
+      foreignColumns: [contractItems.id],
+    }),
+    index('dmi_delivery_id_idx').on(table.deliveryId),
+    index('dmi_contract_item_id_idx').on(table.contractItemId),
+    unique('dmi_delivery_contract_item_unique').on(table.deliveryId, table.contractItemId),
+    positiveQuantityCheck('dmi_quantity_positive', table.quantity),
+  ],
+);
+
 // ============================== RELATIONS ==============================
 
 export const deliveriesRelations = relations(deliveries, ({ one, many }) => ({
@@ -85,6 +114,7 @@ export const deliveriesRelations = relations(deliveries, ({ one, many }) => ({
     relationName: 'deliveryAssignedTo',
   }),
   items: many(deliveryItems),
+  materialItems: many(deliveryMaterialItems),
   customerReceptions: many(customerReceptions),
 }));
 
@@ -96,5 +126,16 @@ export const deliveryItemsRelations = relations(deliveryItems, ({ one }) => ({
   productUnit: one(productUnits, {
     fields: [deliveryItems.productUnitId],
     references: [productUnits.id],
+  }),
+}));
+
+export const deliveryMaterialItemsRelations = relations(deliveryMaterialItems, ({ one }) => ({
+  delivery: one(deliveries, {
+    fields: [deliveryMaterialItems.deliveryId],
+    references: [deliveries.id],
+  }),
+  contractItem: one(contractItems, {
+    fields: [deliveryMaterialItems.contractItemId],
+    references: [contractItems.id],
   }),
 }));

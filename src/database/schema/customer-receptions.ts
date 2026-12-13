@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index } from 'drizzle-orm/pg-core';
-import { createdAt } from './common';
+import { pgTable, uuid, text, timestamp, index, foreignKey, unique } from 'drizzle-orm/pg-core';
+import { createdAt, materialUnitEnum, numeric, positiveQuantityCheck } from './common';
+import { contractItems } from './contracts';
 import { customers } from './customers';
 import { deliveries } from './deliveries';
 import { installations } from './installations';
@@ -51,6 +52,35 @@ export const customerReceptionItems = pgTable(
   (table) => [index('customer_reception_items_reception_id_idx').on(table.customerReceptionId)],
 );
 
+// Material quantities acknowledged on a customer reception. Quantity is in unit_of_measurement_selected on this row.
+export const customerReceptionMaterialItems = pgTable(
+  'customer_reception_material_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    customerReceptionId: uuid('customer_reception_id').notNull(),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a material line; when parent has delivery_id, must be on that delivery; cumulative qty capped by delivered (with delivery) or net issued (without), in base units
+    quantity: numeric('quantity').notNull(),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions
+    notes: text('notes'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'crmi_reception_id_fk',
+      columns: [table.customerReceptionId],
+      foreignColumns: [customerReceptions.id],
+    }),
+    foreignKey({
+      name: 'crmi_contract_item_id_fk',
+      columns: [table.contractItemId],
+      foreignColumns: [contractItems.id],
+    }),
+    index('crmi_reception_id_idx').on(table.customerReceptionId),
+    index('crmi_contract_item_id_idx').on(table.contractItemId),
+    unique('crmi_reception_contract_item_unique').on(table.customerReceptionId, table.contractItemId),
+    positiveQuantityCheck('crmi_quantity_positive', table.quantity),
+  ],
+);
+
 // ============================== RELATIONS ==============================
 
 export const customerReceptionsRelations = relations(customerReceptions, ({ one, many }) => ({
@@ -72,6 +102,7 @@ export const customerReceptionsRelations = relations(customerReceptions, ({ one,
     relationName: 'customerReceptionCreatedBy',
   }),
   items: many(customerReceptionItems),
+  materialItems: many(customerReceptionMaterialItems),
 }));
 
 export const customerReceptionItemsRelations = relations(customerReceptionItems, ({ one }) => ({
@@ -82,5 +113,16 @@ export const customerReceptionItemsRelations = relations(customerReceptionItems,
   productUnit: one(productUnits, {
     fields: [customerReceptionItems.productUnitId],
     references: [productUnits.id],
+  }),
+}));
+
+export const customerReceptionMaterialItemsRelations = relations(customerReceptionMaterialItems, ({ one }) => ({
+  customerReception: one(customerReceptions, {
+    fields: [customerReceptionMaterialItems.customerReceptionId],
+    references: [customerReceptions.id],
+  }),
+  contractItem: one(contractItems, {
+    fields: [customerReceptionMaterialItems.contractItemId],
+    references: [contractItems.id],
   }),
 }));

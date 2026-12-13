@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, index, foreignKey } from 'drizzle-orm/pg-core';
 import { createdAt } from './common';
 import { users } from './users';
 import { contractItems } from './contracts';
@@ -16,9 +16,7 @@ export const productUnits = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     serialNumber: text('serial_number').notNull().unique(),
     supplierSerialNumber: text('supplier_serial_number').unique(), // For the imported products
-    contractItemId: uuid('contract_item_id')
-      .notNull()
-      .references(() => contractItems.id),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a product line
     // @CACHING_APP_SYNCED - Unit lifecycle timestamps derived from workflow child tables
     producedAt: timestamp('produced_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the last production_plan_items row for this unit has completed_at
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
@@ -33,6 +31,11 @@ export const productUnits = pgTable(
       .references(() => users.id),
   },
   (table) => [
+    foreignKey({
+      name: 'pu_contract_item_id_fk',
+      columns: [table.contractItemId],
+      foreignColumns: [contractItems.id],
+    }),
     index('product_units_contract_item_id_idx').on(table.contractItemId),
     index('product_units_created_at_idx').on(table.createdAt),
     index('product_units_produced_at_idx').on(table.producedAt),

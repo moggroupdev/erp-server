@@ -103,6 +103,24 @@ export class ContractsController {
     return this.contractsService.list(query);
   }
 
+  @Get('by-product/:code')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_CONTRACTS)
+  @ApiBearerAuth()
+  @ApiListQueries()
+  listByProduct(@Param('code') code: string, @Query() query: QueryParams) {
+    return this.contractsService.listByProduct(code, query);
+  }
+
+  @Get('by-material/:code')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_CONTRACTS)
+  @ApiBearerAuth()
+  @ApiListQueries()
+  listByMaterial(@Param('code') code: string, @Query() query: QueryParams) {
+    return this.contractsService.listByMaterial(code, query);
+  }
+
   @Get(':id')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_CONTRACTS)

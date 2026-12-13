@@ -1,0 +1,1 @@
+ALTER TYPE "public"."permission" ADD VALUE 'lookup_legacy_issue_permit_sst_header' BEFORE 'update_legacy_issue_permit';

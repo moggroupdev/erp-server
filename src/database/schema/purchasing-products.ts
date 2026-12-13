@@ -40,7 +40,7 @@ export const productPurchaseOrderItems = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     productPurchaseOrderId: uuid('product_purchase_order_id').notNull(),
-    contractItemId: uuid('contract_item_id').notNull(),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a product line
     quantityOrdered: integer('quantity_ordered').notNull(),
     unitPrice: numeric('unit_price').notNull(),
     notes: text('notes'),

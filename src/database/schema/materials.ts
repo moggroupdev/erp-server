@@ -65,10 +65,7 @@ export const materials = pgTable(
       'materials_market_manufacturing_cost_pair',
       sql`(${table.marketManufacturingCost} IS NULL) = (${table.marketManufacturingCostSetAt} IS NULL) AND (${table.marketManufacturingCostSetAt} IS NULL) = (${table.marketManufacturingCostSetBy} IS NULL)`,
     ),
-    check(
-      'materials_deleted_pair',
-      sql`(${table.deletedAt} IS NULL) = (${table.deletedBy} IS NULL)`,
-    ),
+    check('materials_deleted_pair', sql`(${table.deletedAt} IS NULL) = (${table.deletedBy} IS NULL)`),
   ],
 );
 

@@ -1,12 +1,22 @@
-import { pgTable, uuid, text, integer, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, index, unique } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
-import { createdAt, inquiryStatusEnum, positiveQuantityCheck } from './common';
+import {
+  createdAt,
+  inquiryStatusEnum,
+  lineItemTypeEnum,
+  lineItemShapeConstraints,
+  materialUnitEnum,
+  numeric,
+  positiveQuantityCheck,
+} from './common';
 import { users } from './users';
 import { customers } from './customers';
 import { products, productDimensions } from './products';
+import { materials } from './materials';
 import { offers } from './offers';
 import { previews } from './previews';
 import { contracts } from './contracts';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
 
 export const inquiries = pgTable(
   'inquiries',
@@ -37,21 +47,23 @@ export const inquiryItems = pgTable(
     inquiryId: uuid('inquiry_id')
       .notNull()
       .references(() => inquiries.id),
-    productDimensionId: uuid('product_dimension_id')
-      .notNull()
-      .references(() => productDimensions.id),
-    productCode: text('product_code') // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id
-      .notNull()
-      .references(() => products.code),
+    itemType: lineItemTypeEnum('item_type').notNull().default(LINE_ITEM_TYPES.PRODUCT),
+    productDimensionId: uuid('product_dimension_id').references(() => productDimensions.id),
+    productCode: text('product_code').references(() => products.code), // @RFP_APP_CHECKED - Must match product_dimensions.product_code for product_dimension_id when item_type = product
+    materialCode: text('material_code').references(() => materials.code),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected'), // @APP_CHECKED - Required for material lines; must be the material's base unit or one of its conversions
     title: text('title'),
     notes: text('notes'),
-    quantity: integer('quantity').notNull().default(1),
+    quantity: numeric('quantity').notNull().default(1),
   },
   (table) => [
     index('inquiry_items_inquiry_id_idx').on(table.inquiryId),
     index('inquiry_items_product_dimension_id_idx').on(table.productDimensionId),
     index('inquiry_items_product_code_idx').on(table.productCode),
+    index('inquiry_items_material_code_idx').on(table.materialCode),
+    unique('inquiry_items_inquiry_material_unique').on(table.inquiryId, table.materialCode),
     positiveQuantityCheck('inquiry_items_quantity_positive', table.quantity),
+    ...lineItemShapeConstraints(table, 'inquiry_items'),
   ],
 );
 
@@ -84,5 +96,9 @@ export const inquiryItemsRelations = relations(inquiryItems, ({ one }) => ({
   product: one(products, {
     fields: [inquiryItems.productCode],
     references: [products.code],
+  }),
+  material: one(materials, {
+    fields: [inquiryItems.materialCode],
+    references: [materials.code],
   }),
 }));
