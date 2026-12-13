@@ -330,6 +330,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 
 ### Customer receptions
 
+- Customer reception reads: `GET /customer-receptions` and `GET /customer-receptions/:id` require `read_customer_receptions`. List keyword search covers code and notes; equality filters include `customerId`, `deliveryId`, and `installationId`. Detail returns product-unit lines (serials, contract, product, dimension) and material quantity lines (quantity in `unit_of_measurement_selected`, contract, material)
 - `customer_id` matches every unit's contract review customer
 - When `delivery_id` / `installation_id` set, all product items must be on that delivery/installation
 - `customer_reception_material_items` (`@APP_CHECKED`): `contract_item_id` must be a material line; `unit_of_measurement_selected` is required and must be the material's base unit or one of its conversions; quantity is in that row's unit. When parent has `delivery_id`, the line must appear on that delivery and cumulative received quantity (base units) is capped by delivered quantity on that delivery. When `delivery_id` is null, cumulative received is capped by net issued for the contract line (base units)
