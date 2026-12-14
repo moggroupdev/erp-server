@@ -5,7 +5,6 @@ import { users } from './users';
 import { cities, countries } from './locations';
 import { inquiries } from './inquiries';
 import { contracts } from './contracts';
-import { customerReceptions } from './customer-receptions';
 import { serviceAgreements } from './service-agreements';
 import { maintenanceOrders } from './maintenance-orders';
 import { legacyIssuePermits } from './legacy-issue-permits';
@@ -101,7 +100,6 @@ export const customersRelations = relations(customers, ({ one, many }) => ({
   contactPersons: many(customerContactPersons),
   inquiries: many(inquiries),
   contracts: many(contracts),
-  customerReceptions: many(customerReceptions),
   maintenanceOrders: many(maintenanceOrders),
   legacyIssuePermits: many(legacyIssuePermits),
 }));

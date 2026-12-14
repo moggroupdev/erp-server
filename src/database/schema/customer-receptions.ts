@@ -1,8 +1,7 @@
-import { relations } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, index, foreignKey, unique } from 'drizzle-orm/pg-core';
+import { relations, sql } from 'drizzle-orm';
+import { pgTable, uuid, text, timestamp, integer, index, foreignKey, unique, check } from 'drizzle-orm/pg-core';
 import { createdAt, materialUnitEnum, numeric, positiveQuantityCheck } from './common';
-import { contractItems } from './contracts';
-import { customers } from './customers';
+import { contracts, contractItems } from './contracts';
 import { deliveries } from './deliveries';
 import { installations } from './installations';
 import { productUnits } from './product-units';
@@ -13,9 +12,10 @@ export const customerReceptions = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     code: text('code').unique().notNull(), // Format: REC-00000001
-    customerId: uuid('customer_id') // @APP_CHECKED - Must match the customer on every unit's contract
+    legacyNumber: integer('legacy_number').unique(), // @APP_CHECKED - Paper reception number; null on ERP-native receptions
+    contractId: uuid('contract_id') // @APP_CHECKED - Every product unit and material line must belong to this contract
       .notNull()
-      .references(() => customers.id),
+      .references(() => contracts.id),
     deliveryId: uuid('delivery_id') // @APP_CHECKED - When set, all items must belong to this delivery
       .references(() => deliveries.id),
     installationId: uuid('installation_id') // @APP_CHECKED - When set, all items must belong to this installation
@@ -28,11 +28,12 @@ export const customerReceptions = pgTable(
       .references(() => users.id),
   },
   (table) => [
-    index('customer_receptions_customer_id_idx').on(table.customerId),
+    index('customer_receptions_contract_id_idx').on(table.contractId),
     index('customer_receptions_delivery_id_idx').on(table.deliveryId),
     index('customer_receptions_installation_id_idx').on(table.installationId),
     index('customer_receptions_received_at_idx').on(table.receivedAt),
     index('customer_receptions_created_by_idx').on(table.createdBy),
+    check('customer_receptions_legacy_number_positive', sql`${table.legacyNumber} IS NULL OR ${table.legacyNumber} > 0`),
   ],
 );
 
@@ -84,9 +85,9 @@ export const customerReceptionMaterialItems = pgTable(
 // ============================== RELATIONS ==============================
 
 export const customerReceptionsRelations = relations(customerReceptions, ({ one, many }) => ({
-  customer: one(customers, {
-    fields: [customerReceptions.customerId],
-    references: [customers.id],
+  contract: one(contracts, {
+    fields: [customerReceptions.contractId],
+    references: [contracts.id],
   }),
   delivery: one(deliveries, {
     fields: [customerReceptions.deliveryId],

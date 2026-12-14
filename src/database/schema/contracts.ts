@@ -18,7 +18,7 @@ import { inquiries } from './inquiries';
 import { previews } from './previews';
 import { offers } from './offers';
 import { users } from './users';
-import { customerReceptionMaterialItems } from './customer-receptions';
+import { customerReceptions, customerReceptionMaterialItems } from './customer-receptions';
 import { deliveries, deliveryMaterialItems } from './deliveries';
 import { installations } from './installations';
 import { productUnits } from './product-units';
@@ -178,6 +178,7 @@ export const contractsRelations = relations(contracts, ({ one, many }) => ({
   items: many(contractItems),
   deliveries: many(deliveries),
   installations: many(installations),
+  customerReceptions: many(customerReceptions),
 }));
 
 export const contractItemsRelations = relations(contractItems, ({ one, many }) => ({

@@ -31,6 +31,7 @@ interface RelationConfig {
     | {
         where?: SQL;
         columns?: Record<string, boolean>;
+        with?: RelationConfig;
       };
 }
 

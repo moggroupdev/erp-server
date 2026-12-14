@@ -7,7 +7,6 @@ import {
   customerContactPersons,
   inquiries,
   contracts,
-  customerReceptions,
   maintenanceOrders,
   legacyIssuePermits,
 } from 'src/database/schema';
@@ -115,7 +114,6 @@ const CUSTOMER_REF_COLUMNS: { key: string; table: string; column: string }[] = [
   { key: 'customer_contact_persons', table: 'customer_contact_persons', column: 'customer_id' },
   { key: 'inquiries', table: 'inquiries', column: 'customer_id' },
   { key: 'contracts', table: 'contracts', column: 'customer_id' },
-  { key: 'customer_receptions', table: 'customer_receptions', column: 'customer_id' },
   { key: 'maintenance_orders', table: 'maintenance_orders', column: 'customer_id' },
   { key: 'legacy_issue_permits', table: 'legacy_issue_permits', column: 'customer_id' },
 ];
@@ -482,36 +480,6 @@ export class CustomerMergeService {
           `,
         ),
       },
-      {
-        labelEn: 'customer_receptions.customer_id vs unit contract customer (third customer after merge)',
-        labelAr: 'تعارض عميل الاستلام مع عميل عقد الوحدة (عميل ثالث بعد الدمج)',
-        ids: await this.collisionParentIds(
-          db,
-          sql`
-            SELECT DISTINCT cr.code AS parent_id
-            FROM customer_receptions cr
-            INNER JOIN customer_reception_items cri ON cri.customer_reception_id = cr.id
-            INNER JOIN product_units pu ON pu.id = cri.product_unit_id
-            INNER JOIN contract_items ci ON ci.id = pu.contract_item_id
-            INNER JOIN contracts c ON c.id = ci.contract_id
-            WHERE (
-                cr.customer_id = ${keepId}
-                OR cr.customer_id = ${removeId}
-                OR c.customer_id = ${keepId}
-                OR c.customer_id = ${removeId}
-              )
-              AND CASE
-                    WHEN cr.customer_id IN (${keepId}, ${removeId}) THEN ${keepId}
-                    ELSE cr.customer_id
-                  END
-                  IS DISTINCT FROM
-                  CASE
-                    WHEN c.customer_id IN (${keepId}, ${removeId}) THEN ${keepId}
-                    ELSE c.customer_id
-                  END
-          `,
-        ),
-      },
     ];
 
     return { refCounts, followCounts, collisions, flagClear };
@@ -630,15 +598,6 @@ export class CustomerMergeService {
             .set({ customerId: keepId })
             .where(eq(contracts.customerId, removeId))
             .returning({ id: contracts.id }),
-      },
-      {
-        key: 'customer_receptions',
-        run: () =>
-          tx
-            .update(customerReceptions)
-            .set({ customerId: keepId })
-            .where(eq(customerReceptions.customerId, removeId))
-            .returning({ id: customerReceptions.id }),
       },
       {
         key: 'maintenance_orders',

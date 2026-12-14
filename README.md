@@ -70,7 +70,7 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 - Each delivery and installation belongs to one contract review; the site address is the contract review's `delivery_address_id` when set (not stored on the task). A null address means fulfillment at the factory on ERP-native contract reviews; legacy contract reviews never record a delivery location
 - Trips group deliveries, installations, and maintenance orders that travel together on the same vehicle across multiple addresses
 - Installation scheduling and assignment for on-site commissioning
-- Customer receptions: formal handover when the customer receives product units (factory pickup, after delivery, or after installation); starts the 1-year warranty period per unit
+- Customer receptions: formal handover tied to one contract review when the customer receives product units and/or material quantities (factory pickup, after delivery, or after installation); starts the 1-year warranty period per unit
 - Contract review completion when the project is finished or cancelled
 
 ### Maintenance & Service Contracts
