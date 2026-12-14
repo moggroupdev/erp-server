@@ -40,8 +40,10 @@ export const materialPurchaseRequisitions = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     code: text('code').unique().notNull(), // Format: MPReq-00000001
-    productionSubDepartment: productionSubDepartmentEnum('production_sub_department').notNull(),
-    productionSubDepartmentManagerId: uuid('production_sub_department_manager_id'), // @HISTORICAL_SNAPSHOT - Manager at requisition create / sub-dept change; live assignment may change later
+    // @APP_CHECKED - When true, requisition is for stock (no production department); when false, production_sub_department is required
+    forStock: boolean('for_stock').notNull().default(false),
+    productionSubDepartment: productionSubDepartmentEnum('production_sub_department'),
+    productionSubDepartmentManagerId: uuid('production_sub_department_manager_id'), // @HISTORICAL_SNAPSHOT - Manager at requisition create / sub-dept change; live assignment may change later; null when for_stock
     notes: text('notes'),
     ...approvalGateColumns('planning'),
     ...approvalGateColumns('inventoryControl'),
@@ -62,8 +64,22 @@ export const materialPurchaseRequisitions = pgTable(
     ...approvalGateConstraints(table, 'planning', 'mprq', users.id),
     ...approvalGateConstraints(table, 'inventoryControl', 'mprq', users.id),
     ...approvalGateConstraints(table, 'manager', 'mprq', users.id),
+    check(
+      'mprq_for_stock_department',
+      sql`(
+        ${table.forStock} = true
+        AND ${table.productionSubDepartment} IS NULL
+        AND ${table.productionSubDepartmentManagerId} IS NULL
+      ) OR (
+        ${table.forStock} = false
+        AND ${table.productionSubDepartment} IS NOT NULL
+      )`,
+    ),
     index('mprq_production_sub_department_idx').on(table.productionSubDepartment),
     index('mprq_psd_manager_id_idx').on(table.productionSubDepartmentManagerId),
+    index('mprq_for_stock_idx')
+      .on(table.forStock)
+      .where(sql`${table.forStock} = true`),
     index('mprq_created_at_idx').on(table.createdAt),
     index('mprq_created_by_idx').on(table.createdBy),
   ],

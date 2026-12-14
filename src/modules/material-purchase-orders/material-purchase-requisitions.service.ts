@@ -61,14 +61,23 @@ export class MaterialPurchaseRequisitionsService {
     const { items, ...header } = createDto;
     this.assertNoDuplicateMaterials(items.map((item) => item.materialCode));
     await this.materialUnitValidationService.assertValidSelectedUnits(items);
-    const productionSubDepartmentManagerId = await this.resolveSubDepartmentManagerId(header.productionSubDepartment);
+
+    const forStock = header.forStock === true;
+    const productionSubDepartment = forStock ? null : (header.productionSubDepartment ?? null);
+    this.assertStockDepartmentPair(forStock, productionSubDepartment);
+
+    const productionSubDepartmentManagerId = forStock
+      ? null
+      : await this.resolveSubDepartmentManagerId(productionSubDepartment!);
 
     return await this.db.transaction(async (tx) => {
       const [requisition] = await tx
         .insert(materialPurchaseRequisitions)
         .values({
-          ...header,
+          forStock,
+          productionSubDepartment,
           productionSubDepartmentManagerId,
+          notes: header.notes,
           code: sql`DEFAULT`,
           createdBy: user.id,
         })
@@ -171,6 +180,7 @@ export class MaterialPurchaseRequisitionsService {
         requisitionItemId: materialPurchaseRequisitionItems.id,
         requisitionId: materialPurchaseRequisitions.id,
         requisitionCode: materialPurchaseRequisitions.code,
+        forStock: materialPurchaseRequisitions.forStock,
         productionSubDepartment: materialPurchaseRequisitions.productionSubDepartment,
         materialCode: materialPurchaseRequisitionItems.materialCode,
         materialTitle: materials.title,
@@ -223,7 +233,8 @@ export class MaterialPurchaseRequisitionsService {
           requisitionItemId: row.requisitionItemId,
           requisitionId: row.requisitionId,
           requisitionCode: row.requisitionCode,
-          productionSubDepartment: row.productionSubDepartment,
+          forStock: row.forStock,
+          productionSubDepartment: row.productionSubDepartment as ProductionSubDepartment | null,
           materialCode: row.materialCode,
           materialTitle: row.materialTitle,
           materialType: row.materialType,
@@ -242,15 +253,50 @@ export class MaterialPurchaseRequisitionsService {
     const requisition = await this.requireRequisition(id);
     this.assertEditable(requisition);
 
-    const values: UpdateMaterialPurchaseRequisitionDto & {
-      productionSubDepartmentManagerId?: string | null;
-    } = { ...updateDto };
+    const forStockTouches = updateDto.forStock !== undefined || updateDto.productionSubDepartment !== undefined;
+    if (!forStockTouches) {
+      const [updated] = await this.db
+        .update(materialPurchaseRequisitions)
+        .set(updateDto)
+        .where(eq(materialPurchaseRequisitions.id, id))
+        .returning();
+      return updated;
+    }
 
-    if (
-      updateDto.productionSubDepartment !== undefined &&
-      updateDto.productionSubDepartment !== requisition.productionSubDepartment
+    const nextForStock = updateDto.forStock !== undefined ? updateDto.forStock === true : requisition.forStock;
+    const nextDepartment =
+      nextForStock
+        ? null
+        : updateDto.productionSubDepartment !== undefined
+          ? (updateDto.productionSubDepartment ?? null)
+          : (requisition.productionSubDepartment as ProductionSubDepartment | null);
+
+    this.assertStockDepartmentPair(nextForStock, nextDepartment);
+
+    const values: {
+      forStock: boolean;
+      productionSubDepartment: ProductionSubDepartment | null;
+      productionSubDepartmentManagerId: string | null;
+      notes?: string | null;
+    } = {
+      forStock: nextForStock,
+      productionSubDepartment: nextDepartment,
+      productionSubDepartmentManagerId: null,
+    };
+
+    if (updateDto.notes !== undefined) {
+      values.notes = updateDto.notes;
+    }
+
+    if (nextForStock) {
+      values.productionSubDepartmentManagerId = null;
+    } else if (
+      nextDepartment !== requisition.productionSubDepartment ||
+      nextForStock !== requisition.forStock
     ) {
-      values.productionSubDepartmentManagerId = await this.resolveSubDepartmentManagerId(updateDto.productionSubDepartment);
+      values.productionSubDepartmentManagerId = await this.resolveSubDepartmentManagerId(nextDepartment!);
+    } else {
+      values.productionSubDepartmentManagerId = requisition.productionSubDepartmentManagerId;
     }
 
     const [updated] = await this.db
@@ -496,6 +542,26 @@ export class MaterialPurchaseRequisitionsService {
         translate(
           'Duplicate materials are not allowed on the same purchase requisition.',
           'لا يُسمح بتكرار المواد في نفس طلب الشراء.',
+        ),
+      );
+    }
+  }
+
+  private assertStockDepartmentPair(forStock: boolean, productionSubDepartment: ProductionSubDepartment | null) {
+    if (forStock && productionSubDepartment != null) {
+      throw new BadRequestException(
+        translate(
+          'A stock requisition cannot have a production department.',
+          'طلب الشراء للمخزون لا يمكن أن يحتوي على قسم إنتاج.',
+        ),
+      );
+    }
+
+    if (!forStock && productionSubDepartment == null) {
+      throw new BadRequestException(
+        translate(
+          'A production sub-department is required when the requisition is not for stock.',
+          'قسم الإنتاج الفرعي مطلوب عندما لا يكون طلب الشراء للمخزون.',
         ),
       );
     }

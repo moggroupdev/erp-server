@@ -214,7 +214,8 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
   - Lock header/item edits once **any** gate leaves `pending`
   - Create/add/update item: material must exist and not be soft-deleted; unique material per requisition
   - `unit_of_measurement_selected` (`@APP_CHECKED`): required; must be the material's base `unit_of_measurement` or one of its `material_unit_conversions`; `quantity_requested` is in this unit
-  - `production_sub_department_manager_id` (`@HISTORICAL_SNAPSHOT`): copy from `production_sub_department_managers.manager_id` on create; re-copy only when `production_sub_department` changes while editable; omit from update DTOs
+  - `for_stock` (`@APP_CHECKED`): boolean, default false. When true, the requisition is for stock: `production_sub_department` and `production_sub_department_manager_id` must both be null (DB check `mprq_for_stock_department`). When false, `production_sub_department` is required; manager snapshot may still be null if no live assignment exists. Create/update reject a payload that sets `for_stock` true and also sends a department. Turning stock on clears department and manager; turning stock off in the same request requires a department and re-snapshots that manager. Notes-only updates leave the flag and department alone
+  - `production_sub_department_manager_id` (`@HISTORICAL_SNAPSHOT`): copy from `production_sub_department_managers.manager_id` on create when not for stock; re-copy only when `production_sub_department` changes while editable; clear to null when switching to stock; omit from update DTOs
   - Keep at least one item on the requisition (delete blocked when only one remains)
   - Gate decide is not idempotent — second decision on the same party returns 400
   - Rejecting a gate requires a non-empty `decision_reason`; approve stores `decision_reason` as null
