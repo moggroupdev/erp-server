@@ -144,6 +144,8 @@ export class CustomerReceptionsService {
     const productUnitById = new Map<
       string,
       {
+        contractItemId: string;
+        title: string | null;
         serialNumber: string;
         supplierSerialNumber: string | null;
         product: { code: string; title: string };
@@ -161,6 +163,8 @@ export class CustomerReceptionsService {
       const unitRows = await this.db
         .select({
           productUnitId: productUnits.id,
+          contractItemId: contractItems.id,
+          title: contractItems.title,
           serialNumber: productUnits.serialNumber,
           supplierSerialNumber: productUnits.supplierSerialNumber,
           productCode: products.code,
@@ -179,6 +183,8 @@ export class CustomerReceptionsService {
 
       for (const row of unitRows) {
         productUnitById.set(row.productUnitId, {
+          contractItemId: row.contractItemId,
+          title: row.title,
           serialNumber: row.serialNumber,
           supplierSerialNumber: row.supplierSerialNumber,
           product: { code: row.productCode, title: row.productTitle },
@@ -197,6 +203,7 @@ export class CustomerReceptionsService {
     const materialLineByContractItemId = new Map<
       string,
       {
+        title: string | null;
         material: {
           code: string;
           title: string;
@@ -210,6 +217,7 @@ export class CustomerReceptionsService {
       const materialRows = await this.db
         .select({
           contractItemId: contractItems.id,
+          title: contractItems.title,
           materialCode: materials.code,
           materialTitle: materials.title,
           unitOfMeasurement: materials.unitOfMeasurement,
@@ -221,6 +229,7 @@ export class CustomerReceptionsService {
 
       for (const row of materialRows) {
         materialLineByContractItemId.set(row.contractItemId, {
+          title: row.title,
           material: {
             code: row.materialCode,
             title: row.materialTitle,
@@ -265,6 +274,8 @@ export class CustomerReceptionsService {
           id: item.id,
           notes: item.notes,
           productUnitId: item.productUnitId,
+          contractItemId: unit.contractItemId,
+          title: unit.title,
           serialNumber: unit.serialNumber,
           supplierSerialNumber: unit.supplierSerialNumber,
           product: unit.product,
@@ -288,6 +299,7 @@ export class CustomerReceptionsService {
           unitOfMeasurementSelected: item.unitOfMeasurementSelected,
           notes: item.notes,
           contractItemId: item.contractItemId,
+          title: line.title,
           material: line.material,
         };
       }),
