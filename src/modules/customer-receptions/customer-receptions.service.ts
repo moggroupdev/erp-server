@@ -17,6 +17,7 @@ import { type QueryParams } from 'src/utils/types';
 const USER_COLUMNS = { id: true, name: true } as const;
 const CUSTOMER_COLUMNS = { id: true, code: true, name: true } as const;
 const CODE_COLUMNS = { id: true, code: true } as const;
+const CONTRACT_COLUMNS = { id: true, code: true, legacyNumber: true } as const;
 
 function toNumber(value: string | number): number {
   return Number(value);
@@ -29,6 +30,7 @@ function toNullableNumber(value: string | number | null): number | null {
 type ContractWithCustomer = {
   id: string;
   code: string;
+  legacyNumber: string | null;
   customer: { id: string; code: string; name: string };
 };
 
@@ -71,7 +73,7 @@ export class CustomerReceptionsService {
       },
       withRelations: {
         contract: {
-          columns: CODE_COLUMNS,
+          columns: CONTRACT_COLUMNS,
           with: {
             customer: { columns: CUSTOMER_COLUMNS },
           },
@@ -90,14 +92,14 @@ export class CustomerReceptionsService {
           throw new NotFoundException(
             translate(
               `Contract on customer reception ${String(row.code ?? row.id)} is missing.`,
-              `مراجعة العقد في استلام العميل ${String(row.code ?? row.id)} غير موجودة.`,
+              `مراجعة العقد في سند الاستلام ${String(row.code ?? row.id)} غير موجودة.`,
             ),
           );
         }
 
         return {
           ...row,
-          contract: { id: contract.id, code: contract.code },
+          contract: { id: contract.id, code: contract.code, legacyNumber: contract.legacyNumber },
           customer: contract.customer,
         };
       }),
@@ -109,7 +111,7 @@ export class CustomerReceptionsService {
       where: eq(customerReceptions.id, id),
       with: {
         contract: {
-          columns: CODE_COLUMNS,
+          columns: CONTRACT_COLUMNS,
           with: {
             customer: { columns: CUSTOMER_COLUMNS },
           },
@@ -240,7 +242,11 @@ export class CustomerReceptionsService {
       notes: reception.notes,
       createdAt: reception.createdAt,
       createdBy: reception.createdBy,
-      contract: { id: reception.contract.id, code: reception.contract.code },
+      contract: {
+        id: reception.contract.id,
+        code: reception.contract.code,
+        legacyNumber: reception.contract.legacyNumber,
+      },
       customer: reception.contract.customer,
       delivery: reception.delivery,
       installation: reception.installation,
