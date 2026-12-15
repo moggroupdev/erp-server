@@ -1,23 +1,63 @@
-import { eq, ilike, inArray, or, type SQL } from 'drizzle-orm';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  and,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  max,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import {
   contractItems,
   contracts,
+  customerReceptionItems,
+  customerReceptionMaterialItems,
   customerReceptions,
   materials,
+  materialUnitConversions,
   productDimensions,
   products,
   productUnits,
 } from 'src/database/schema';
+import { LINE_ITEM_TYPES } from 'src/utils/constants';
+import { resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import { translate } from 'src/utils/i18n/translate';
+import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
-import { type QueryParams } from 'src/utils/types';
+import { type MaterialUnit, type QueryParams, type User } from 'src/utils/types';
+import { CreateCustomerReceptionDto } from './dto/create-customer-reception.dto';
+import { CreateCustomerReceptionMaterialItemDto } from './dto/create-customer-reception-material-item.dto';
+import { CreateCustomerReceptionProductItemDto } from './dto/create-customer-reception-product-item.dto';
+import { UpdateCustomerReceptionDto } from './dto/update-customer-reception.dto';
 
 const USER_COLUMNS = { id: true, name: true } as const;
 const CUSTOMER_COLUMNS = { id: true, code: true, name: true } as const;
 const CODE_COLUMNS = { id: true, code: true } as const;
 const CONTRACT_COLUMNS = { id: true, code: true, legacyNumber: true } as const;
+
+const QTY_EPSILON = 1e-9;
+
+type Tx = Parameters<Parameters<DrizzleDB['transaction']>[0]>[0];
+
+type UnitConversion = { unit: MaterialUnit; conversionFactorToBase: number };
+
+type ContractWithCustomer = {
+  id: string;
+  code: string;
+  legacyNumber: string | null;
+  customer: { id: string; code: string; name: string };
+};
 
 function toNumber(value: string | number): number {
   return Number(value);
@@ -27,18 +67,12 @@ function toNullableNumber(value: string | number | null): number | null {
   return value == null ? null : Number(value);
 }
 
-type ContractWithCustomer = {
-  id: string;
-  code: string;
-  legacyNumber: string | null;
-  customer: { id: string; code: string; name: string };
-};
-
 @Injectable()
 export class CustomerReceptionsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly queryBuilderService: QueryBuilderService,
+    private readonly materialUnitValidationService: MaterialUnitValidationService,
   ) {}
 
   public async list(queryParams: QueryParams) {
@@ -104,6 +138,15 @@ export class CustomerReceptionsService {
         };
       }),
     };
+  }
+
+  public async getNextLegacyNumber() {
+    const [row] = await this.db
+      .select({ maxLegacyNumber: max(customerReceptions.legacyNumber) })
+      .from(customerReceptions);
+
+    const maxLegacyNumber = row?.maxLegacyNumber;
+    return { nextLegacyNumber: maxLegacyNumber == null ? 1 : Number(maxLegacyNumber) + 1 };
   }
 
   public async get(id: string) {
@@ -304,5 +347,608 @@ export class CustomerReceptionsService {
         };
       }),
     };
+  }
+
+  public async create(createDto: CreateCustomerReceptionDto, user: User) {
+    const items = createDto.items ?? [];
+    const materialItems = createDto.materialItems ?? [];
+    this.assertHasLines(items, materialItems);
+    this.assertNoDuplicateProductUnits(items.map((item) => item.productUnitId));
+    this.assertNoDuplicateMaterialLines(materialItems.map((item) => item.contractItemId));
+    await this.assertLegacyNumberAvailable(createDto.legacyNumber);
+
+    const contract = await this.loadWritableContract(createDto.contractId);
+    const prepared = await this.prepareLines({
+      contractId: contract.id,
+      items,
+      materialItems,
+      excludeReceptionId: null,
+    });
+
+    const receivedAt = new Date(createDto.receivedAt);
+
+    const receptionId = await this.db.transaction(async (tx) => {
+      const [reception] = await tx
+        .insert(customerReceptions)
+        .values({
+          code: sql`DEFAULT`,
+          contractId: contract.id,
+          legacyNumber: createDto.legacyNumber,
+          receivedAt,
+          notes: createDto.notes ?? null,
+          createdBy: user.id,
+        })
+        .returning();
+
+      if (prepared.productItems.length > 0) {
+        await tx.insert(customerReceptionItems).values(
+          prepared.productItems.map((item) => ({
+            customerReceptionId: reception.id,
+            productUnitId: item.productUnitId,
+            notes: item.notes,
+          })),
+        );
+      }
+
+      if (prepared.materialItems.length > 0) {
+        await tx.insert(customerReceptionMaterialItems).values(
+          prepared.materialItems.map((item) => ({
+            customerReceptionId: reception.id,
+            contractItemId: item.contractItemId,
+            quantity: item.quantity,
+            unitOfMeasurementSelected: item.unitOfMeasurementSelected,
+            notes: item.notes,
+          })),
+        );
+      }
+
+      await this.syncWarrantyStartedAt(
+        tx,
+        prepared.productItems.map((item) => item.productUnitId),
+        [],
+        receivedAt,
+      );
+
+      return reception.id;
+    });
+
+    return this.get(receptionId);
+  }
+
+  public async update(id: string, updateDto: UpdateCustomerReceptionDto) {
+    const items = updateDto.items ?? [];
+    const materialItems = updateDto.materialItems ?? [];
+    this.assertHasLines(items, materialItems);
+    this.assertNoDuplicateProductUnits(items.map((item) => item.productUnitId));
+    this.assertNoDuplicateMaterialLines(materialItems.map((item) => item.contractItemId));
+
+    const existing = await this.db.query.customerReceptions.findFirst({
+      where: eq(customerReceptions.id, id),
+      columns: { id: true, contractId: true, receivedAt: true, notes: true },
+      with: {
+        items: { columns: { id: true, productUnitId: true, notes: true } },
+        materialItems: {
+          columns: {
+            id: true,
+            contractItemId: true,
+            quantity: true,
+            unitOfMeasurementSelected: true,
+            notes: true,
+          },
+        },
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(
+        translate(`Customer reception with ID ${id} does not exist.`, `لا يوجد استلام عميل بالمعرف ${id}.`),
+      );
+    }
+
+    await this.loadWritableContract(existing.contractId);
+    const prepared = await this.prepareLines({
+      contractId: existing.contractId,
+      items,
+      materialItems,
+      excludeReceptionId: existing.id,
+    });
+
+    const receivedAt = new Date(updateDto.receivedAt);
+    const nextProductUnitIds = new Set(prepared.productItems.map((item) => item.productUnitId));
+    const previousProductUnitIds = existing.items.map((item) => item.productUnitId);
+    const removedProductUnitIds = previousProductUnitIds.filter((unitId) => !nextProductUnitIds.has(unitId));
+    const keptOrAddedProductUnitIds = [...nextProductUnitIds];
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(customerReceptions)
+        .set({
+          receivedAt,
+          notes: updateDto.notes ?? null,
+        })
+        .where(eq(customerReceptions.id, existing.id));
+
+      await this.replaceProductItems(tx, existing.id, existing.items, prepared.productItems);
+      await this.replaceMaterialItems(tx, existing.id, existing.materialItems, prepared.materialItems);
+      await this.syncWarrantyStartedAt(tx, keptOrAddedProductUnitIds, removedProductUnitIds, receivedAt);
+    });
+
+    return this.get(existing.id);
+  }
+
+  private assertHasLines(
+    items: CreateCustomerReceptionProductItemDto[],
+    materialItems: CreateCustomerReceptionMaterialItemDto[],
+  ) {
+    if (items.length === 0 && materialItems.length === 0) {
+      throw new BadRequestException(
+        translate(
+          'A reception voucher must include at least one product unit or material quantity.',
+          'يجب أن يتضمن سند الاستلام وحدة منتج واحدة كمية مادة واحدة على الأقل.',
+        ),
+      );
+    }
+  }
+
+  private assertNoDuplicateProductUnits(productUnitIds: string[]) {
+    if (new Set(productUnitIds).size !== productUnitIds.length) {
+      throw new BadRequestException(
+        translate('Duplicate product units are not allowed.', 'لا يُسمح بتكرار وحدات المنتج.'),
+      );
+    }
+  }
+
+  private assertNoDuplicateMaterialLines(contractItemIds: string[]) {
+    if (new Set(contractItemIds).size !== contractItemIds.length) {
+      throw new BadRequestException(
+        translate(
+          'Duplicate material contract lines are not allowed on the same reception.',
+          'لا يُسمح بتكرار بنود المواد على نفس سند الاستلام.',
+        ),
+      );
+    }
+  }
+
+  private async assertLegacyNumberAvailable(legacyNumber: number, excludeReceptionId: string | null = null) {
+    const conditions: SQL[] = [eq(customerReceptions.legacyNumber, legacyNumber)];
+    if (excludeReceptionId) {
+      conditions.push(ne(customerReceptions.id, excludeReceptionId));
+    }
+
+    const clash = await this.db.query.customerReceptions.findFirst({
+      where: and(...conditions),
+      columns: { id: true },
+    });
+
+    if (clash) {
+      throw new ConflictException(
+        translate(
+          `Reception paper number ${legacyNumber} is already used.`,
+          `رقم سند الاستلام الورقي ${legacyNumber} مستخدم بالفعل.`,
+        ),
+      );
+    }
+  }
+
+  private async loadWritableContract(contractId: string) {
+    const contract = await this.db.query.contracts.findFirst({
+      where: eq(contracts.id, contractId),
+      columns: { id: true, cancelledAt: true },
+    });
+
+    if (!contract) {
+      throw new NotFoundException(
+        translate(`Contract review with ID ${contractId} does not exist.`, `لا توجد مراجعة عقد بالمعرف ${contractId}.`),
+      );
+    }
+
+    if (contract.cancelledAt) {
+      throw new BadRequestException(
+        translate(
+          'Cannot create or update a reception for a cancelled contract review.',
+          'لا يمكن إنشاء أو تحديث سند استلام لمراجعة عقد ملغاة.',
+        ),
+      );
+    }
+
+    return contract;
+  }
+
+  private async prepareLines(args: {
+    contractId: string;
+    items: CreateCustomerReceptionProductItemDto[];
+    materialItems: CreateCustomerReceptionMaterialItemDto[];
+    excludeReceptionId: string | null;
+  }) {
+    const productItems = await this.prepareProductItems(
+      args.contractId,
+      args.items,
+      args.excludeReceptionId,
+    );
+    const materialItems = await this.prepareMaterialItems(
+      args.contractId,
+      args.materialItems,
+      args.excludeReceptionId,
+    );
+
+    return { productItems, materialItems };
+  }
+
+  private async prepareProductItems(
+    contractId: string,
+    items: CreateCustomerReceptionProductItemDto[],
+    excludeReceptionId: string | null,
+  ) {
+    if (items.length === 0) return [];
+
+    const productUnitIds = items.map((item) => item.productUnitId);
+    const unitRows = await this.db
+      .select({
+        productUnitId: productUnits.id,
+        contractId: contracts.id,
+        cancelledAt: productUnits.cancelledAt,
+        itemCancelledAt: contractItems.cancelledAt,
+      })
+      .from(productUnits)
+      .innerJoin(contractItems, eq(productUnits.contractItemId, contractItems.id))
+      .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
+      .where(inArray(productUnits.id, productUnitIds));
+
+    const unitById = new Map(unitRows.map((row) => [row.productUnitId, row]));
+
+    for (const item of items) {
+      const unit = unitById.get(item.productUnitId);
+      if (!unit) {
+        throw new NotFoundException(
+          translate(
+            `Product unit ${item.productUnitId} does not exist.`,
+            `وحدة المنتج ${item.productUnitId} غير موجودة.`,
+          ),
+        );
+      }
+      if (unit.contractId !== contractId) {
+        throw new BadRequestException(
+          translate(
+            `Product unit ${item.productUnitId} does not belong to the selected contract review.`,
+            `وحدة المنتج ${item.productUnitId} لا تنتمي إلى مراجعة العقد المحددة.`,
+          ),
+        );
+      }
+      if (unit.cancelledAt || unit.itemCancelledAt) {
+        throw new BadRequestException(
+          translate(
+            `Product unit ${item.productUnitId} is cancelled.`,
+            `وحدة المنتج ${item.productUnitId} ملغاة.`,
+          ),
+        );
+      }
+    }
+
+    const occupiedConditions: SQL[] = [inArray(customerReceptionItems.productUnitId, productUnitIds)];
+    if (excludeReceptionId) {
+      occupiedConditions.push(ne(customerReceptionItems.customerReceptionId, excludeReceptionId));
+    }
+
+    const occupied = await this.db
+      .select({ productUnitId: customerReceptionItems.productUnitId })
+      .from(customerReceptionItems)
+      .where(and(...occupiedConditions));
+
+    if (occupied.length > 0) {
+      throw new ConflictException(
+        translate(
+          `Product unit(s) already on another reception: ${occupied.map((row) => row.productUnitId).join(', ')}.`,
+          `وحدة/وحدات المنتج موجودة بالفعل في سند استلام آخر: ${occupied.map((row) => row.productUnitId).join(', ')}.`,
+        ),
+      );
+    }
+
+    return items.map((item) => ({
+      productUnitId: item.productUnitId,
+      notes: item.notes ?? null,
+    }));
+  }
+
+  private async prepareMaterialItems(
+    contractId: string,
+    items: CreateCustomerReceptionMaterialItemDto[],
+    excludeReceptionId: string | null,
+  ) {
+    if (items.length === 0) return [];
+
+    const contractItemIds = items.map((item) => item.contractItemId);
+    const lineRows = await this.db.query.contractItems.findMany({
+      where: inArray(contractItems.id, contractItemIds),
+      columns: {
+        id: true,
+        contractId: true,
+        itemType: true,
+        quantity: true,
+        unitOfMeasurementSelected: true,
+        cancelledAt: true,
+        materialCode: true,
+      },
+      with: {
+        material: {
+          columns: { code: true, unitOfMeasurement: true },
+          with: {
+            unitConversions: { columns: { unit: true, conversionFactorToBase: true } },
+          },
+        },
+      },
+    });
+
+    const lineById = new Map(lineRows.map((row) => [row.id, row]));
+
+    for (const item of items) {
+      const line = lineById.get(item.contractItemId);
+      if (!line) {
+        throw new NotFoundException(
+          translate(
+            `Contract line ${item.contractItemId} does not exist.`,
+            `بند مراجعة العقد ${item.contractItemId} غير موجود.`,
+          ),
+        );
+      }
+      if (line.contractId !== contractId) {
+        throw new BadRequestException(
+          translate(
+            `Contract line ${item.contractItemId} does not belong to the selected contract review.`,
+            `بند مراجعة العقد ${item.contractItemId} لا ينتمي إلى مراجعة العقد المحددة.`,
+          ),
+        );
+      }
+      if (line.itemType !== LINE_ITEM_TYPES.MATERIAL || !line.materialCode || !line.material) {
+        throw new BadRequestException(
+          translate(
+            `Contract line ${item.contractItemId} is not a material line.`,
+            `بند مراجعة العقد ${item.contractItemId} ليس بند مادة.`,
+          ),
+        );
+      }
+      if (line.cancelledAt) {
+        throw new BadRequestException(
+          translate(
+            `Contract line ${item.contractItemId} is cancelled.`,
+            `بند مراجعة العقد ${item.contractItemId} ملغى.`,
+          ),
+        );
+      }
+      if (!line.unitOfMeasurementSelected) {
+        throw new BadRequestException(
+          translate(
+            `Contract line ${item.contractItemId} is missing a unit of measurement.`,
+            `بند مراجعة العقد ${item.contractItemId} بلا وحدة قياس.`,
+          ),
+        );
+      }
+    }
+
+    await this.materialUnitValidationService.assertValidSelectedUnits(
+      items.map((item) => {
+        const line = lineById.get(item.contractItemId)!;
+        return {
+          materialCode: line.materialCode!,
+          unitOfMeasurementSelected: item.unitOfMeasurementSelected,
+        };
+      }),
+    );
+
+    const previouslyReceivedBase = await this.getPreviouslyReceivedBaseByContractItemId(
+      contractItemIds,
+      excludeReceptionId,
+    );
+
+    for (const item of items) {
+      const line = lineById.get(item.contractItemId)!;
+      const conversions: UnitConversion[] = (line.material!.unitConversions ?? []).map((conversion) => ({
+        unit: conversion.unit as MaterialUnit,
+        conversionFactorToBase: Number(conversion.conversionFactorToBase),
+      }));
+      const baseUnit = line.material!.unitOfMeasurement as MaterialUnit;
+      const lineUnit = line.unitOfMeasurementSelected as MaterialUnit;
+      const orderedBase = toBaseQuantity(
+        Number(line.quantity),
+        resolveConversionFactor(lineUnit, baseUnit, conversions),
+      );
+      const previousBase = previouslyReceivedBase.get(item.contractItemId) ?? 0;
+      const incomingBase = toBaseQuantity(
+        Number(item.quantity),
+        resolveConversionFactor(item.unitOfMeasurementSelected, baseUnit, conversions),
+      );
+
+      if (previousBase + incomingBase > orderedBase + QTY_EPSILON) {
+        throw new BadRequestException(
+          translate(
+            `Received quantity for contract line ${item.contractItemId} exceeds the remaining contract quantity.`,
+            `الكمية المستلمة لبند مراجعة العقد ${item.contractItemId} تتجاوز الكمية المتبقية في العقد.`,
+          ),
+        );
+      }
+    }
+
+    return items.map((item) => ({
+      contractItemId: item.contractItemId,
+      quantity: Number(item.quantity),
+      unitOfMeasurementSelected: item.unitOfMeasurementSelected,
+      notes: item.notes ?? null,
+    }));
+  }
+
+  private async getPreviouslyReceivedBaseByContractItemId(
+    contractItemIds: string[],
+    excludeReceptionId: string | null,
+  ) {
+    const receivedBase = new Map<string, number>();
+    if (contractItemIds.length === 0) return receivedBase;
+
+    const conditions: SQL[] = [inArray(customerReceptionMaterialItems.contractItemId, contractItemIds)];
+    if (excludeReceptionId) {
+      conditions.push(ne(customerReceptionMaterialItems.customerReceptionId, excludeReceptionId));
+    }
+
+    const rows = await this.db
+      .select({
+        contractItemId: customerReceptionMaterialItems.contractItemId,
+        quantity: customerReceptionMaterialItems.quantity,
+        unitOfMeasurementSelected: customerReceptionMaterialItems.unitOfMeasurementSelected,
+        materialCode: contractItems.materialCode,
+        baseUnit: materials.unitOfMeasurement,
+      })
+      .from(customerReceptionMaterialItems)
+      .innerJoin(contractItems, eq(customerReceptionMaterialItems.contractItemId, contractItems.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(and(...conditions));
+
+    const materialCodes = [...new Set(rows.map((row) => row.materialCode).filter(Boolean))] as string[];
+    const conversionsByMaterial = new Map<string, UnitConversion[]>();
+
+    if (materialCodes.length > 0) {
+      const conversionRows = await this.db.query.materialUnitConversions.findMany({
+        where: inArray(materialUnitConversions.materialCode, materialCodes),
+        columns: { materialCode: true, unit: true, conversionFactorToBase: true },
+      });
+
+      for (const row of conversionRows) {
+        const list = conversionsByMaterial.get(row.materialCode) ?? [];
+        list.push({
+          unit: row.unit as MaterialUnit,
+          conversionFactorToBase: Number(row.conversionFactorToBase),
+        });
+        conversionsByMaterial.set(row.materialCode, list);
+      }
+    }
+
+    for (const row of rows) {
+      if (!row.materialCode) continue;
+      const conversions = conversionsByMaterial.get(row.materialCode) ?? [];
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        row.baseUnit as MaterialUnit,
+        conversions,
+      );
+      receivedBase.set(
+        row.contractItemId,
+        (receivedBase.get(row.contractItemId) ?? 0) + toBaseQuantity(Number(row.quantity), factor),
+      );
+    }
+
+    return receivedBase;
+  }
+
+  private async replaceProductItems(
+    tx: Tx,
+    receptionId: string,
+    existing: { id: string; productUnitId: string; notes: string | null }[],
+    next: { productUnitId: string; notes: string | null }[],
+  ) {
+    const existingByUnitId = new Map(existing.map((row) => [row.productUnitId, row]));
+    const nextByUnitId = new Map(next.map((row) => [row.productUnitId, row]));
+
+    const toDelete = existing.filter((row) => !nextByUnitId.has(row.productUnitId)).map((row) => row.id);
+    if (toDelete.length > 0) {
+      await tx.delete(customerReceptionItems).where(inArray(customerReceptionItems.id, toDelete));
+    }
+
+    const toInsert = next.filter((row) => !existingByUnitId.has(row.productUnitId));
+    if (toInsert.length > 0) {
+      await tx.insert(customerReceptionItems).values(
+        toInsert.map((row) => ({
+          customerReceptionId: receptionId,
+          productUnitId: row.productUnitId,
+          notes: row.notes,
+        })),
+      );
+    }
+
+    for (const row of next) {
+      const current = existingByUnitId.get(row.productUnitId);
+      if (!current) continue;
+      if ((current.notes ?? null) === (row.notes ?? null)) continue;
+      await tx
+        .update(customerReceptionItems)
+        .set({ notes: row.notes })
+        .where(eq(customerReceptionItems.id, current.id));
+    }
+  }
+
+  private async replaceMaterialItems(
+    tx: Tx,
+    receptionId: string,
+    existing: {
+      id: string;
+      contractItemId: string;
+      quantity: string | number;
+      unitOfMeasurementSelected: MaterialUnit | string;
+      notes: string | null;
+    }[],
+    next: {
+      contractItemId: string;
+      quantity: number;
+      unitOfMeasurementSelected: MaterialUnit;
+      notes: string | null;
+    }[],
+  ) {
+    const existingByLineId = new Map(existing.map((row) => [row.contractItemId, row]));
+    const nextByLineId = new Map(next.map((row) => [row.contractItemId, row]));
+
+    const toDelete = existing.filter((row) => !nextByLineId.has(row.contractItemId)).map((row) => row.id);
+    if (toDelete.length > 0) {
+      await tx
+        .delete(customerReceptionMaterialItems)
+        .where(inArray(customerReceptionMaterialItems.id, toDelete));
+    }
+
+    const toInsert = next.filter((row) => !existingByLineId.has(row.contractItemId));
+    if (toInsert.length > 0) {
+      await tx.insert(customerReceptionMaterialItems).values(
+        toInsert.map((row) => ({
+          customerReceptionId: receptionId,
+          contractItemId: row.contractItemId,
+          quantity: row.quantity,
+          unitOfMeasurementSelected: row.unitOfMeasurementSelected,
+          notes: row.notes,
+        })),
+      );
+    }
+
+    for (const row of next) {
+      const current = existingByLineId.get(row.contractItemId);
+      if (!current) continue;
+      const sameQuantity = Math.abs(Number(current.quantity) - row.quantity) <= QTY_EPSILON;
+      const sameUnit = current.unitOfMeasurementSelected === row.unitOfMeasurementSelected;
+      const sameNotes = (current.notes ?? null) === (row.notes ?? null);
+      if (sameQuantity && sameUnit && sameNotes) continue;
+
+      await tx
+        .update(customerReceptionMaterialItems)
+        .set({
+          quantity: row.quantity,
+          unitOfMeasurementSelected: row.unitOfMeasurementSelected,
+          notes: row.notes,
+        })
+        .where(eq(customerReceptionMaterialItems.id, current.id));
+    }
+  }
+
+  private async syncWarrantyStartedAt(
+    tx: Tx,
+    setUnitIds: string[],
+    clearUnitIds: string[],
+    receivedAt: Date,
+  ) {
+    if (setUnitIds.length > 0) {
+      await tx
+        .update(productUnits)
+        .set({ warrantyStartedAt: receivedAt })
+        .where(inArray(productUnits.id, setUnitIds));
+    }
+
+    if (clearUnitIds.length > 0) {
+      await tx
+        .update(productUnits)
+        .set({ warrantyStartedAt: null })
+        .where(and(inArray(productUnits.id, clearUnitIds), isNull(productUnits.cancelledAt)));
+    }
   }
 }
