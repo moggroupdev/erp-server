@@ -736,6 +736,27 @@
       "when": 1797145353549,
       "tag": "0104_secret_magik",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797235965853,
+      "tag": "0105_awesome_the_santerians",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797249040916,
+      "tag": "0106_lying_thena",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797317890306,
+      "tag": "0107_shocking_excalibur",
+      "breakpoints": true
     }
   ]
 }

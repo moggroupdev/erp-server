@@ -104,11 +104,17 @@ export class PurchasingMaterialsReportsController {
   @AllowedPermission(PERMISSIONS.READ_MATERIAL_PURCHASING_REQUISITION_FOLLOW_UP_REPORT)
   @ApiBearerAuth()
   getRequisitionFollowUp(
-    @Query('productionSubDepartment') productionSubDepartment: string,
+    @Query('productionSubDepartment') productionSubDepartment?: string,
+    @Query('forStock') forStock?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.service.getRequisitionFollowUp({ productionSubDepartment, from, to });
+    return this.service.getRequisitionFollowUp({
+      productionSubDepartment,
+      forStock: forStock === 'true' || forStock === '1',
+      from,
+      to,
+    });
   }
 
   @Get('requisition-follow-up/excel')

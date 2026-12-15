@@ -938,26 +938,41 @@ export class PurchasingMaterialsReportsService {
   }
 
   public async getRequisitionFollowUp(params: {
-    productionSubDepartment: string;
+    productionSubDepartment?: string;
+    forStock?: boolean;
     from?: string;
     to?: string;
   }) {
-    const productionSubDepartment = params.productionSubDepartment?.trim();
-    if (
-      !productionSubDepartment ||
-      !(PRODUCTION_SUB_DEPARTMENT_VALUES as readonly string[]).includes(productionSubDepartment)
-    ) {
+    const forStock = params.forStock === true;
+    const productionSubDepartment = params.productionSubDepartment?.trim() || undefined;
+
+    if (forStock && productionSubDepartment) {
       throw new BadRequestException(
         translate(
-          'A valid production sub-department is required.',
-          'قسم الإنتاج الفرعي صالح مطلوب.',
+          'Choose either stock or a production sub-department, not both.',
+          'اختر إما المخزون أو قسم إنتاج فرعي، وليس كليهما.',
         ),
       );
     }
 
-    const dept = productionSubDepartment as ProductionSubDepartment;
+    if (!forStock) {
+      if (
+        !productionSubDepartment ||
+        !(PRODUCTION_SUB_DEPARTMENT_VALUES as readonly string[]).includes(productionSubDepartment)
+      ) {
+        throw new BadRequestException(
+          translate(
+            'A valid production sub-department or stock filter is required.',
+            'قسم الإنتاج الفرعي صالح أو فلتر المخزون مطلوب.',
+          ),
+        );
+      }
+    }
+
+    const dept = forStock ? null : (productionSubDepartment as ProductionSubDepartment);
     const loaded = await this.loadRequisitionFollowUpLines({
-      productionSubDepartment: dept,
+      productionSubDepartment: dept ?? undefined,
+      forStock: forStock || undefined,
       from: params.from,
       to: params.to,
       approvedOnly: true,
@@ -991,6 +1006,7 @@ export class PurchasingMaterialsReportsService {
     });
 
     return {
+      forStock,
       productionSubDepartment: dept,
       items,
       totals: { requestedValue, orderedValue, receivedValue },
@@ -1038,6 +1054,7 @@ export class PurchasingMaterialsReportsService {
       lines.map((line) => ({
         requisitionId: line.requisitionId,
         requisitionCode: line.requisitionCode,
+        forStock: line.forStock,
         productionSubDepartment: line.productionSubDepartment,
         requisitionNotes: line.requisitionNotes,
         materialCode: line.materialCode,
@@ -1066,11 +1083,12 @@ export class PurchasingMaterialsReportsService {
 
   /**
    * Shared follow-up line loader for the on-screen report and Excel export.
-   * When `productionSubDepartment` is omitted, returns lines for every department in the date range.
+   * When `productionSubDepartment` / `forStock` are omitted, returns lines for every requesting party in the date range.
    * `approvedOnly` defaults to false (Excel); the on-screen report passes true.
    */
   private async loadRequisitionFollowUpLines(params: {
     productionSubDepartment?: ProductionSubDepartment;
+    forStock?: boolean;
     from?: string;
     to?: string;
     approvedOnly?: boolean;
@@ -1084,8 +1102,13 @@ export class PurchasingMaterialsReportsService {
         eq(materialPurchaseRequisitions.managerDecision, APPROVAL_DECISIONS.APPROVED),
       );
     }
-    if (params.productionSubDepartment) {
-      conditions.push(eq(materialPurchaseRequisitions.productionSubDepartment, params.productionSubDepartment));
+    if (params.forStock === true) {
+      conditions.push(eq(materialPurchaseRequisitions.forStock, true));
+    } else if (params.productionSubDepartment) {
+      conditions.push(
+        eq(materialPurchaseRequisitions.forStock, false),
+        eq(materialPurchaseRequisitions.productionSubDepartment, params.productionSubDepartment),
+      );
     }
     if (dateRange.from) conditions.push(gte(materialPurchaseRequisitions.createdAt, dateRange.from));
     if (dateRange.to) conditions.push(lte(materialPurchaseRequisitions.createdAt, dateRange.to));
@@ -1095,6 +1118,7 @@ export class PurchasingMaterialsReportsService {
         requisitionItemId: materialPurchaseRequisitionItems.id,
         requisitionId: materialPurchaseRequisitions.id,
         requisitionCode: materialPurchaseRequisitions.code,
+        forStock: materialPurchaseRequisitions.forStock,
         productionSubDepartment: materialPurchaseRequisitions.productionSubDepartment,
         requisitionNotes: materialPurchaseRequisitions.notes,
         itemNotes: materialPurchaseRequisitionItems.notes,
@@ -1281,7 +1305,8 @@ export class PurchasingMaterialsReportsService {
         requisitionItemId: row.requisitionItemId,
         requisitionId: row.requisitionId,
         requisitionCode: row.requisitionCode,
-        productionSubDepartment: row.productionSubDepartment as ProductionSubDepartment,
+        forStock: row.forStock,
+        productionSubDepartment: row.productionSubDepartment as ProductionSubDepartment | null,
         requisitionNotes: row.requisitionNotes,
         itemNotes: row.itemNotes,
         materialCode: row.materialCode,
@@ -1329,6 +1354,7 @@ export class PurchasingMaterialsReportsService {
         requisitionId: materialPurchaseRequisitions.id,
         requisitionCode: materialPurchaseRequisitions.code,
         createdAt: materialPurchaseRequisitions.createdAt,
+        forStock: materialPurchaseRequisitions.forStock,
         productionSubDepartment: materialPurchaseRequisitions.productionSubDepartment,
         managerId: materialPurchaseRequisitions.productionSubDepartmentManagerId,
         managerName: manager.name,
@@ -1399,6 +1425,7 @@ export class PurchasingMaterialsReportsService {
         requisitionId: row.requisitionId,
         requisitionCode: row.requisitionCode,
         createdAt: row.createdAt,
+        forStock: row.forStock,
         productionSubDepartment: row.productionSubDepartment,
         managerId: row.managerId,
         managerName: row.managerName,

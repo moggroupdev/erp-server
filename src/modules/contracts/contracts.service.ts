@@ -24,6 +24,7 @@ import {
   products,
 } from 'src/database/schema';
 import { INVENTORY_TRANSACTION_TYPES, LINE_ITEM_TYPES, PRODUCT_SOURCE_TYPES } from 'src/utils/constants';
+import { materialUnitConversionsExtra } from 'src/utils/extras/material-unit-conversions-extra';
 import { resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import { translate } from 'src/utils/i18n/translate';
 import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
@@ -332,7 +333,10 @@ export class ContractsService {
             productDimension: {
               columns: { id: true, length: true, depth: true, diameter: true, height: true },
             },
-            material: { columns: { code: true, title: true, unitOfMeasurement: true, materialType: true } },
+            material: {
+              columns: { code: true, title: true, unitOfMeasurement: true, materialType: true },
+              extras: materialUnitConversionsExtra,
+            },
             productUnits: {
               columns: {
                 id: true,
@@ -358,27 +362,63 @@ export class ContractsService {
       );
     }
 
+    const materialItemsForProgress = contract.items
+      .filter((item) => item.itemType === LINE_ITEM_TYPES.MATERIAL && item.material)
+      .map((item) => ({
+        id: item.id,
+        quantity: item.quantity,
+        unitOfMeasurementSelected: item.unitOfMeasurementSelected as MaterialUnit,
+        material: {
+          unitOfMeasurement: item.material!.unitOfMeasurement as MaterialUnit,
+          unitConversions: (item.material!.unitConversions ?? []).map((conversion) => ({
+            unit: conversion.unit as MaterialUnit,
+            conversionFactorToBase: Number(conversion.conversionFactorToBase),
+          })),
+        },
+      }));
+
+    const progressByItemId = await this.getReceptionQuantityProgressByContractItemId(materialItemsForProgress);
+
     return {
       ...contract,
       totalAmount: toNullableNumber(contract.totalAmount),
       discountPct: toNullableNumber(contract.discountPct),
-      items: contract.items.map((item) => ({
-        ...item,
-        quantity: toNumber(item.quantity),
-        unitPrice: toNullableNumber(item.unitPrice),
-        product: item.product ?? null,
-        productDimension: item.productDimension
+      items: contract.items.map((item) => {
+        const progress = progressByItemId.get(item.id);
+        const material = item.material
           ? {
-              ...item.productDimension,
-              length: toNullableNumber(item.productDimension.length),
-              depth: toNullableNumber(item.productDimension.depth),
-              diameter: toNullableNumber(item.productDimension.diameter),
-              height: toNumber(item.productDimension.height),
+              ...item.material,
+              unitConversions: (item.material.unitConversions ?? []).map((conversion) => ({
+                ...conversion,
+                conversionFactorToBase: Number(conversion.conversionFactorToBase),
+              })),
             }
-          : null,
-        material: item.material ?? null,
-        productUnits: item.productUnits ?? [],
-      })),
+          : null;
+
+        return {
+          ...item,
+          quantity: toNumber(item.quantity),
+          unitPrice: toNullableNumber(item.unitPrice),
+          product: item.product ?? null,
+          productDimension: item.productDimension
+            ? {
+                ...item.productDimension,
+                length: toNullableNumber(item.productDimension.length),
+                depth: toNullableNumber(item.productDimension.depth),
+                diameter: toNullableNumber(item.productDimension.diameter),
+                height: toNumber(item.productDimension.height),
+              }
+            : null,
+          material,
+          productUnits: item.productUnits ?? [],
+          ...(item.itemType === LINE_ITEM_TYPES.MATERIAL
+            ? {
+                quantityReceived: progress?.quantityReceived ?? 0,
+                quantityRemaining: progress?.quantityRemaining ?? toNumber(item.quantity),
+              }
+            : {}),
+        };
+      }),
     };
   }
 
@@ -1523,6 +1563,76 @@ export class ContractsService {
       found.add(row.id);
     }
     return found;
+  }
+
+  /**
+   * Reception progress per material contract line, in that line's `unitOfMeasurementSelected`.
+   * Cap is the contract line quantity (v1; not net issued / delivery).
+   */
+  private async getReceptionQuantityProgressByContractItemId(
+    materialItems: {
+      id: string;
+      quantity: string | number;
+      unitOfMeasurementSelected: MaterialUnit;
+      material: {
+        unitOfMeasurement: MaterialUnit;
+        unitConversions: { unit: MaterialUnit; conversionFactorToBase: number }[];
+      };
+    }[],
+  ) {
+    const progress = new Map<string, { quantityReceived: number; quantityRemaining: number }>();
+    const contractItemIds = materialItems.map((item) => item.id);
+
+    for (const item of materialItems) {
+      progress.set(item.id, { quantityReceived: 0, quantityRemaining: Number(item.quantity) });
+    }
+
+    if (contractItemIds.length === 0) return progress;
+
+    const receptionItems = await this.db.query.customerReceptionMaterialItems.findMany({
+      where: inArray(customerReceptionMaterialItems.contractItemId, contractItemIds),
+      columns: {
+        contractItemId: true,
+        unitOfMeasurementSelected: true,
+        quantity: true,
+      },
+    });
+
+    const itemById = new Map(materialItems.map((item) => [item.id, item]));
+    const receivedBaseById = new Map<string, number>();
+
+    for (const row of receptionItems) {
+      const item = itemById.get(row.contractItemId);
+      if (!item) continue;
+
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        item.material.unitOfMeasurement,
+        item.material.unitConversions,
+      );
+      receivedBaseById.set(
+        row.contractItemId,
+        (receivedBaseById.get(row.contractItemId) ?? 0) + toBaseQuantity(Number(row.quantity), factor),
+      );
+    }
+
+    for (const item of materialItems) {
+      const lineFactor = resolveConversionFactor(
+        item.unitOfMeasurementSelected,
+        item.material.unitOfMeasurement,
+        item.material.unitConversions,
+      );
+      const orderedBase = toBaseQuantity(Number(item.quantity), lineFactor);
+      const receivedBase = receivedBaseById.get(item.id) ?? 0;
+      const remainingBase = Math.max(0, orderedBase - receivedBase);
+
+      progress.set(item.id, {
+        quantityReceived: lineFactor === 0 ? receivedBase : receivedBase / lineFactor,
+        quantityRemaining: lineFactor === 0 ? remainingBase : remainingBase / lineFactor,
+      });
+    }
+
+    return progress;
   }
 
   private statusCondition(status: string | undefined): SQL | undefined {

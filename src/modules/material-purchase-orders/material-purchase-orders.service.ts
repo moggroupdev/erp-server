@@ -1707,7 +1707,12 @@ export class MaterialPurchaseOrdersService {
       materialPurchaseRequisitionItemId: string;
       quantityAllocated: number;
       unitOfMeasurementSelected: MaterialUnit;
-      requisition: { id: string; code: string; productionSubDepartment: string };
+      requisition: {
+        id: string;
+        code: string;
+        forStock: boolean;
+        productionSubDepartment: string | null;
+      };
     };
 
     const result = new Map<string, AllocationView[]>();
@@ -1723,6 +1728,7 @@ export class MaterialPurchaseOrdersService {
         unitOfMeasurementSelected: materialPurchaseRequisitionItems.unitOfMeasurementSelected,
         requisitionId: materialPurchaseRequisitions.id,
         requisitionCode: materialPurchaseRequisitions.code,
+        forStock: materialPurchaseRequisitions.forStock,
         productionSubDepartment: materialPurchaseRequisitions.productionSubDepartment,
       })
       .from(materialPurchaseOrderItemRequisitionItems)
@@ -1749,6 +1755,7 @@ export class MaterialPurchaseOrdersService {
         requisition: {
           id: row.requisitionId,
           code: row.requisitionCode,
+          forStock: row.forStock,
           productionSubDepartment: row.productionSubDepartment,
         },
       });

@@ -74,7 +74,7 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 | `contract_items.unit_price`                                           | Pre-discount quoted price; changes via cancel-and-replace only. **Temporary:** nullable on legacy lines for paper backfill; required on ERP-native     |
 | `inventory_transaction_items.unit_price`                              | User-provided actual price at transaction time. Exception: posted MPO line correction rewrites it via `convertUnitPrice` from the corrected order line |
 | `maintenance_order_materials.unit_price`                              | Selling price at time of use                                                                                                                           |
-| `material_purchase_requisitions.production_sub_department_manager_id` | `production_sub_department_managers.manager_id` for the requisition's `production_sub_department`                                                      |
+| `material_purchase_requisitions.production_sub_department_manager_id` | `production_sub_department_managers.manager_id` for the requisition's `production_sub_department`; null when `for_stock` is true                       |
 | `audit_logs.actor_name`                                               | `users.name` for `actor_user_id` at change time                                                                                                        |
 | `audit_logs.actor_is_admin`                                           | `users.is_admin` for `actor_user_id` at change time                                                                                                    |
 | `audit_logs.actor_role_id`                                            | `users.role_id` for `actor_user_id` at change time                                                                                                     |
@@ -82,7 +82,7 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 | `audit_logs.parent_table_name` / `parent_record_id`                   | Immediate FK parent identity at change time                                                                                                            |
 | `audit_logs.root_table_name` / `root_record_id`                       | Owning business-document identity at change time (null on reference data)                                                                              |
 
-**Rules:** set once on INSERT; omit from update DTOs. Re-copy only when the driving FK changes (e.g. production department on an editable requisition). Not the same as live master data (`materials.unit_price`, current `production_sub_department_managers`).
+**Rules:** set once on INSERT; omit from update DTOs. Re-copy only when the driving FK changes (e.g. production department on an editable requisition). Clear to null when switching an editable requisition to `for_stock`; re-copy when switching from stock to a department. Not the same as live master data (`materials.unit_price`, current `production_sub_department_managers`).
 
 `audit_logs` rows are never updated — actor and parent/root snapshots are frozen on insert only.
 

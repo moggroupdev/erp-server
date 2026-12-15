@@ -99,7 +99,8 @@ const MATERIAL_UNIT_LABELS: Record<MaterialUnit, { en: string; ar: string }> = {
 export type RequisitionFollowUpExcelLine = {
   requisitionId: string;
   requisitionCode: string;
-  productionSubDepartment: ProductionSubDepartment;
+  forStock: boolean;
+  productionSubDepartment: ProductionSubDepartment | null;
   requisitionNotes: string | null;
   materialCode: string;
   materialTitle: string;
@@ -109,6 +110,8 @@ export type RequisitionFollowUpExcelLine = {
   lastPurchasePrice: number | null;
   requestedValue: number | null;
 };
+
+type FollowUpSheetGroupKey = 'stock' | ProductionSubDepartment;
 
 /** Localized attachment name: title + date range (+ approved suffix when filtered). */
 export function buildRequisitionFollowUpExcelFilename(options: {
@@ -146,10 +149,10 @@ export async function buildRequisitionFollowUpWorkbook(
   workbook.creator = 'ERP';
   workbook.created = new Date();
 
-  const byDepartment = groupByDepartment(lines);
-  for (const { department, items } of byDepartment) {
+  const byGroup = groupByRequestingParty(lines);
+  for (const { groupKey, items } of byGroup) {
     writeDepartmentSheet(workbook, {
-      department,
+      groupKey,
       items,
       from: options.from,
       to: options.to,
@@ -164,17 +167,27 @@ export async function buildRequisitionFollowUpWorkbook(
   return Buffer.from(buffer);
 }
 
-function groupByDepartment(lines: RequisitionFollowUpExcelLine[]) {
-  const groups = new Map<ProductionSubDepartment, RequisitionFollowUpExcelLine[]>();
+function groupByRequestingParty(lines: RequisitionFollowUpExcelLine[]) {
+  const groups = new Map<FollowUpSheetGroupKey, RequisitionFollowUpExcelLine[]>();
   for (const line of lines) {
-    const list = groups.get(line.productionSubDepartment) ?? [];
+    const key: FollowUpSheetGroupKey = line.forStock
+      ? 'stock'
+      : (line.productionSubDepartment as ProductionSubDepartment);
+    const list = groups.get(key) ?? [];
     list.push(line);
-    groups.set(line.productionSubDepartment, list);
+    groups.set(key, list);
   }
 
   return [...groups.entries()]
-    .sort(([a], [b]) => compareDepartments(a, b))
-    .map(([department, items]) => ({ department, items }));
+    .sort(([a], [b]) => compareGroupKeys(a, b))
+    .map(([groupKey, items]) => ({ groupKey, items }));
+}
+
+function compareGroupKeys(a: FollowUpSheetGroupKey, b: FollowUpSheetGroupKey) {
+  if (a === 'stock' && b === 'stock') return 0;
+  if (a === 'stock') return -1;
+  if (b === 'stock') return 1;
+  return compareDepartments(a, b);
 }
 
 function compareDepartments(a: ProductionSubDepartment, b: ProductionSubDepartment) {
@@ -190,7 +203,7 @@ function compareDepartments(a: ProductionSubDepartment, b: ProductionSubDepartme
 function writeDepartmentSheet(
   workbook: ExcelJS.Workbook,
   options: {
-    department: ProductionSubDepartment;
+    groupKey: FollowUpSheetGroupKey;
     items: RequisitionFollowUpExcelLine[];
     from: string;
     to: string;
@@ -200,8 +213,9 @@ function writeDepartmentSheet(
     currency: string;
   },
 ) {
-  const { department, items, from, to, locale, isRtl, readingOrder, currency } = options;
-  const departmentLabel = getDepartmentLabel(department, locale);
+  const { groupKey, items, from, to, locale, isRtl, readingOrder, currency } = options;
+  const departmentLabel =
+    groupKey === 'stock' ? getStockLabel(locale) : getDepartmentLabel(groupKey, locale);
   const sheetName = sanitizeSheetName(departmentLabel);
 
   const sheet = workbook.addWorksheet(sheetName, {
@@ -506,6 +520,10 @@ function colLetter(column: number) {
     n = Math.floor((n - 1) / 26);
   }
   return letter;
+}
+
+function getStockLabel(locale: Locale) {
+  return locale === 'ar' ? 'المخزون' : 'Stock';
 }
 
 function getDepartmentLabel(department: ProductionSubDepartment, locale: Locale) {
