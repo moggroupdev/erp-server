@@ -22,7 +22,8 @@ export const productUnits = pgTable(
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
     deliveredAt: timestamp('delivered_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from deliveries.completed_at via delivery_items
     installedAt: timestamp('installed_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from installations.completed_at via installation_items
-    warrantyStartedAt: timestamp('warranty_started_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from customer_receptions.received_at via customer_reception_items
+    customerReceivedAt: timestamp('customer_received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from customer_receptions.received_at via customer_reception_items
+    warrantyStartedAt: timestamp('warranty_started_at', { withTimezone: true }), // Warranty start; independent of customer receptions
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when parent contract_item is cancelled/replaced, or unit dropped on quantity decrease
     notes: text('notes'),
     createdAt,
@@ -42,6 +43,7 @@ export const productUnits = pgTable(
     index('product_units_received_at_idx').on(table.receivedAt),
     index('product_units_delivered_at_idx').on(table.deliveredAt),
     index('product_units_installed_at_idx').on(table.installedAt),
+    index('product_units_customer_received_at_idx').on(table.customerReceivedAt),
     index('product_units_warranty_started_at_idx').on(table.warrantyStartedAt),
     index('product_units_cancelled_at_idx').on(table.cancelledAt),
   ],

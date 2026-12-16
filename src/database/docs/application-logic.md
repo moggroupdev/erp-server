@@ -74,7 +74,7 @@ Recalculate inside a transaction when source rows change.
 
 **`outsourcing_orders.completed_at`** — set when all order lines are fully received (`received + rejected = ordered`) across receipts; clear if receipts reversed.
 
-**`product_units` timestamps** — mirror workflow events; update or clear when source is undone (e.g. delivery cancelled). Ignore cancelled plan items when computing `produced_at`. Warranty end = `warranty_started_at` + 1 year (API only). Legacy contract review create may set `produced_at` directly when the unit was already produced. Later production-plan completion still owns the column.
+**`product_units` timestamps** — mirror workflow events; update or clear when source is undone (e.g. delivery cancelled). Ignore cancelled plan items when computing `produced_at`. `warranty_started_at` is not derived from receptions (no workflow writes it yet); warranty end = `warranty_started_at` + 1 year (API only). Legacy contract review create may set `produced_at` directly when the unit was already produced. Later production-plan completion still owns the column.
 
 **Serial numbers** — auto-generate on unit creation; unique; omit from update DTOs. Legacy contract review create accepts a client-supplied 12-digit serial instead, plus a supplier serial when the product is imported.
 
@@ -337,8 +337,8 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - `customer_receptions.legacy_number` (`@APP_CHECKED`) — required on the current create API (positive, unique); null remains valid in schema for older ERP-native rows; next value via `GET /customer-receptions/next-legacy-number` (`max + 1`, or `1` when none)
 - When `delivery_id` / `installation_id` set, all product items must be on that delivery/installation
 - `customer_reception_material_items` (`@APP_CHECKED`): `contract_item_id` must be a material line; `unit_of_measurement_selected` is required and must be the material's base unit or one of its conversions; quantity is in that row's unit. **Current write API (v1):** cumulative received quantity (base units) is capped by the **contract line quantity** (not net issued / delivery). Intended later: when parent has `delivery_id`, the line must appear on that delivery and cumulative received is capped by delivered quantity on that delivery; when `delivery_id` is null, cumulative received is capped by net issued for the contract line (base units)
-- `product_units.warranty_started_at` (`@CACHING_APP_SYNCED`) — set to the reception `received_at` for product units on the voucher; cleared when a unit is removed from the voucher
-- Contract detail (`GET /contracts/:id`) exposes per material line `quantityReceived` / `quantityRemaining` (in the line's `unit_of_measurement_selected`) from all receptions, plus `material.unitConversions` for reception forms
+- `product_units.customer_received_at` (`@CACHING_APP_SYNCED`) — set to the reception `received_at` for product units on the voucher (create, and kept/added units on update, including when only the date changes); cleared when a unit is removed from the voucher (cancelled units are left untouched). A product unit can be on at most one reception (`customer_reception_items.product_unit_id` is unique). Receptions do **not** write `warranty_started_at`, which stays isolated
+- Contract detail (`GET /contracts/:id`) exposes per product unit `customerReceivedAt` (null when not on a reception; the reception form locks units taken by another voucher) and per material line `quantityReceived` / `quantityRemaining` (in the line's `unit_of_measurement_selected`) from all receptions, plus `material.unitConversions` for reception forms
 - Reject cancelling delivery/installation referenced by a reception; reject reducing a delivery material line below received quantity on that delivery
 
 ### Maintenance
@@ -416,7 +416,7 @@ Egyptian Tax Authority notices for the advance-payment system (نظام الدف
 | -------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------- | ------------------- |
 | `contracts`                                                                                  | no `completed_at`/`cancelled_at` | `completed_at`            | `cancelled_at`      |
 | `contract_items`                                                                             | no `cancelled_at`                | —                         | `cancelled_at`      |
-| `product_units`                                                                              | no `cancelled_at`                | `warranty_started_at`     | `cancelled_at`      |
+| `product_units`                                                                              | no `cancelled_at`                | —                         | `cancelled_at`      |
 | `previews`, `deliveries`, `installations`, `trips`, `maintenance_orders`                     | scheduled, not done/cancelled    | `completed_at` (trips: —) | `cancelled_at`      |
 | `material_purchase_orders`, `product_purchase_orders`, `outsourcing_orders`                  | open                             | `completed_at`            | `cancelled_at`      |
 | `material_purchase_requisitions`                                                             | pending (see below)              | approved (see below)      | any gate `rejected` |
