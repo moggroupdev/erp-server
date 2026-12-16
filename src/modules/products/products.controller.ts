@@ -5,6 +5,8 @@ import {
   Body,
   Put,
   Patch,
+  Delete,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   UseGuards,
@@ -23,6 +25,7 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductDimensionDto } from './dto/create-product-dimension.dto';
 import { UpdateProductDimensionDto } from './dto/update-product-dimension.dto';
+import { DeleteProductDimensionDto } from './dto/delete-product-dimension.dto';
 import { SetProductProductionRoutesDto } from './dto/set-product-production-routes.dto';
 import { SetProductPricingFactorDto } from './dto/set-product-pricing-factor.dto';
 import { ProductsRenderer } from './products.renderer';
@@ -96,7 +99,7 @@ export class ProductsController {
 
   @Post(':code/dimensions')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCT)
+  @AllowedPermission(PERMISSIONS.ADD_PRODUCT_DIMENSION)
   @ApiBearerAuth()
   addDimension(
     @Param('code') code: string,
@@ -116,7 +119,7 @@ export class ProductsController {
 
   @Put(':code/dimensions/:dimensionId')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCT)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCT_DIMENSION)
   @ApiBearerAuth()
   updateDimension(
     @Param('code') code: string,
@@ -124,6 +127,27 @@ export class ProductsController {
     @Body() updateProductDimensionDto: UpdateProductDimensionDto,
   ) {
     return this.productsService.updateDimension(code, dimensionId, updateProductDimensionDto);
+  }
+
+  @Get(':code/dimensions/:dimensionId/delete-impact')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.DELETE_PRODUCT_DIMENSION)
+  @ApiBearerAuth()
+  getDimensionDeleteImpact(@Param('code') code: string, @Param('dimensionId', ParseUUIDPipe) dimensionId: string) {
+    return this.productsService.getDimensionDeleteImpact(code, dimensionId);
+  }
+
+  @Delete(':code/dimensions/:dimensionId')
+  @HttpCode(204)
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.DELETE_PRODUCT_DIMENSION)
+  @ApiBearerAuth()
+  deleteDimension(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Body() deleteProductDimensionDto: DeleteProductDimensionDto,
+  ) {
+    return this.productsService.deleteDimension(code, dimensionId, deleteProductDimensionDto);
   }
 
   // ========================= Production Routes =========================

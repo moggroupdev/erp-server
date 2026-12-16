@@ -1,8 +1,26 @@
 import { randomInt } from 'crypto';
-import { and, asc, desc, eq, ilike, inArray, isNull, or, type SQL } from 'drizzle-orm';
-import { ConflictException, Inject, Injectable, NotFoundException, StreamableFile } from '@nestjs/common';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  StreamableFile,
+} from '@nestjs/common';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
-import { productCategorySubs, productDimensions, productProductionRoutes, products } from 'src/database/schema';
+import {
+  contractItems,
+  inquiryItems,
+  offerItems,
+  previewItems,
+  productCategorySubs,
+  productDimensions,
+  productProductionRoutes,
+  productStandardBoms,
+  products,
+} from 'src/database/schema';
 import { QueryParams, User, UserWithRoleWithPermissions } from 'src/utils/types';
 import { translate } from 'src/utils/i18n/translate';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
@@ -10,11 +28,19 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductDimensionDto } from './dto/create-product-dimension.dto';
 import { UpdateProductDimensionDto } from './dto/update-product-dimension.dto';
+import { DeleteProductDimensionDto } from './dto/delete-product-dimension.dto';
 import { SetProductProductionRoutesDto } from './dto/set-product-production-routes.dto';
 import { SetProductPricingFactorDto } from './dto/set-product-pricing-factor.dto';
 import { ExportProductsExcelQueryDto } from './dto/export-products-excel-query.dto';
 import { omitPricingFactorIfUnauthorized } from './product-pricing-factor.helper';
 import { buildProductsCatalogWorkbook } from './products-excel';
+
+type ProductDimensionDeleteImpact = {
+  canDelete: boolean;
+  bomItemCount: number;
+  totalReferenceCount: number;
+  groups: { key: 'bom_items' | 'inquiry_items' | 'preview_items' | 'offer_items' | 'contract_items'; count: number }[];
+};
 
 @Injectable()
 export class ProductsService {
@@ -146,10 +172,25 @@ export class ProductsService {
   }
 
   public async listDimensions(productCode: string) {
-    return await this.db.query.productDimensions.findMany({
+    const dimensions = await this.db.query.productDimensions.findMany({
       where: eq(productDimensions.productCode, productCode),
       orderBy: desc(productDimensions.isStandard),
     });
+    if (dimensions.length === 0) return [];
+
+    const bomCounts = await this.db
+      .select({ dimensionId: productStandardBoms.productDimensionId })
+      .from(productStandardBoms)
+      .where(
+        inArray(
+          productStandardBoms.productDimensionId,
+          dimensions.map((dimension) => dimension.id),
+        ),
+      )
+      .groupBy(productStandardBoms.productDimensionId);
+    const withBom = new Set(bomCounts.map((row) => row.dimensionId));
+
+    return dimensions.map((dimension) => ({ ...dimension, hasBomItems: withBom.has(dimension.id) }));
   }
 
   public async updateDimension(
@@ -157,8 +198,14 @@ export class ProductsService {
     dimensionId: string,
     updateProductDimensionDto: UpdateProductDimensionDto,
   ) {
-    const { isStandard, notes } = updateProductDimensionDto;
-    const patch: { isStandard?: boolean; notes?: string | null } = {};
+    const { length, depth, diameter, height, isStandard, notes } = updateProductDimensionDto;
+    // Unset XOR side is cleared so switching rectangular <-> cylindrical satisfies the DB check.
+    const patch: Partial<typeof productDimensions.$inferInsert> = {
+      length: length ?? null,
+      depth: depth ?? null,
+      diameter: diameter ?? null,
+      height,
+    };
     if (isStandard != null) patch.isStandard = isStandard;
     if (notes !== undefined) patch.notes = notes;
 
@@ -168,16 +215,48 @@ export class ProductsService {
       .where(and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)))
       .returning();
 
-    if (!updatedDimension) {
-      throw new NotFoundException(
-        translate(
-          `Dimension with ID ${dimensionId} does not exist for product ${productCode}.`,
-          `لا يوجد مقاس بالمعرف ${dimensionId} للمنتج ${productCode}.`,
-        ),
+    if (!updatedDimension) throw this.dimensionNotFound(dimensionId, productCode);
+
+    return updatedDimension;
+  }
+
+  public async getDimensionDeleteImpact(productCode: string, dimensionId: string): Promise<ProductDimensionDeleteImpact> {
+    return await this.collectDimensionDeleteImpact(productCode, dimensionId);
+  }
+
+  public async deleteDimension(productCode: string, dimensionId: string, dto: DeleteProductDimensionDto) {
+    if (dto.confirmationCode.trim() !== productCode) {
+      throw new BadRequestException(
+        translate('Confirmation code does not match the product code.', 'رمز التأكيد لا يطابق كود المنتج.'),
       );
     }
 
-    return updatedDimension;
+    try {
+      await this.db.transaction(async (tx) => {
+        // Re-check on the same connection so the impact and DELETE stay aligned.
+        const impact = await this.collectDimensionDeleteImpact(productCode, dimensionId, tx);
+        if (!impact.canDelete) throw this.dimensionDeleteBlocked(impact);
+
+        const [deleted] = await tx
+          .delete(productDimensions)
+          .where(and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)))
+          .returning({ id: productDimensions.id });
+        if (!deleted) throw this.dimensionNotFound(dimensionId, productCode);
+      });
+    } catch (error) {
+      if (error instanceof ConflictException || error instanceof NotFoundException) throw error;
+      // Race: a new reference appeared between the impact check and the DELETE.
+      const candidate = error as { code?: string; cause?: { code?: string } } | null;
+      if (candidate?.code === '23503' || candidate?.cause?.code === '23503') {
+        throw new ConflictException(
+          translate(
+            `Cannot delete dimension ${dimensionId}: it is still used elsewhere.`,
+            `لا يمكن حذف المقاس ${dimensionId}: ما زال مستخدماً في مواضع أخرى.`,
+          ),
+        );
+      }
+      throw error;
+    }
   }
 
   // ========================= Production Routes =========================
@@ -300,6 +379,69 @@ export class ProductsService {
   }
 
   // ============================== PRIVATE METHODS ==============================
+
+  private dimensionNotFound(dimensionId: string, productCode: string) {
+    return new NotFoundException(
+      translate(
+        `Dimension with ID ${dimensionId} does not exist for product ${productCode}.`,
+        `لا يوجد مقاس بالمعرف ${dimensionId} للمنتج ${productCode}.`,
+      ),
+    );
+  }
+
+  private dimensionDeleteBlocked(impact: ProductDimensionDeleteImpact) {
+    if (impact.bomItemCount > 0) {
+      return new ConflictException(
+        translate(
+          'Cannot delete a dimension that has BOM items. Remove its BOM first.',
+          'لا يمكن حذف مقاس يحتوي على بنود قائمة مواد. احذف قائمة المواد أولاً.',
+        ),
+      );
+    }
+    return new ConflictException(
+      translate(
+        'Cannot delete a dimension that is used on inquiries, previews, offers, or contracts.',
+        'لا يمكن حذف مقاس مستخدم في الاستفسارات أو المعاينات أو العروض أو العقود.',
+      ),
+    );
+  }
+
+  /** Hardcoded dimension usage inventory for delete preview / delete guard. Keep in sync with FKs to product_dimensions.id. */
+  private async collectDimensionDeleteImpact(
+    productCode: string,
+    dimensionId: string,
+    db: DrizzleDB = this.db,
+  ): Promise<ProductDimensionDeleteImpact> {
+    const dimension = await db.query.productDimensions.findFirst({
+      where: and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)),
+      columns: { id: true },
+    });
+    if (!dimension) throw this.dimensionNotFound(dimensionId, productCode);
+
+    const countFor = async (table: PgTable, column: PgColumn) => {
+      const [row] = await db.select({ total: count() }).from(table).where(eq(column, dimensionId));
+      return row?.total ?? 0;
+    };
+
+    const [bomItemCount, inquiryItemCount, previewItemCount, offerItemCount, contractItemCount] = await Promise.all([
+      countFor(productStandardBoms, productStandardBoms.productDimensionId),
+      countFor(inquiryItems, inquiryItems.productDimensionId),
+      countFor(previewItems, previewItems.productDimensionId),
+      countFor(offerItems, offerItems.productDimensionId),
+      countFor(contractItems, contractItems.productDimensionId),
+    ]);
+
+    const groups = [
+      { key: 'bom_items', count: bomItemCount },
+      { key: 'inquiry_items', count: inquiryItemCount },
+      { key: 'preview_items', count: previewItemCount },
+      { key: 'offer_items', count: offerItemCount },
+      { key: 'contract_items', count: contractItemCount },
+    ].filter((group) => group.count > 0) as ProductDimensionDeleteImpact['groups'];
+
+    const totalReferenceCount = groups.reduce((sum, group) => sum + group.count, 0);
+    return { canDelete: totalReferenceCount === 0, bomItemCount, totalReferenceCount, groups };
+  }
 
   private async generateUniqueCode(): Promise<string> {
     for (let attempt = 0; attempt < 1000; attempt++) {
