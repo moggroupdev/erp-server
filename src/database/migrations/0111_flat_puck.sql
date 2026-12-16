@@ -1,0 +1,3 @@
+ALTER TABLE "customer_receptions" DROP CONSTRAINT "customer_receptions_legacy_number_positive";--> statement-breakpoint
+ALTER TABLE "customer_receptions" ALTER COLUMN "legacy_number" SET DATA TYPE text;--> statement-breakpoint
+ALTER TABLE "customer_receptions" ADD CONSTRAINT "customer_receptions_legacy_number_nonblank" CHECK ("customer_receptions"."legacy_number" IS NULL OR length(btrim("customer_receptions"."legacy_number")) > 0);
