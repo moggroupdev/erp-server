@@ -59,6 +59,8 @@ export const PERMISSION_VALUES = [
   'read_customer_receptions',
   'add_customer_reception',
   'update_customer_reception',
+  'read_product_units',
+  'print_product_units_list',
   'add_material',
   'read_materials',
   'update_material',
@@ -149,6 +151,31 @@ export const PERMISSIONS = Object.fromEntries(
 ) as {
   [K in Uppercase<(typeof PERMISSION_VALUES)[number]>]: Lowercase<K>;
 };
+
+// ==================== PRODUCT_UNIT_STATES ====================
+// Derived (not a DB enum): computed from product_units.cancelled_at / customer_received_at.
+
+export const PRODUCT_UNIT_STATE_VALUES = ['active', 'received', 'cancelled'] as const;
+
+export const PRODUCT_UNIT_STATES = Object.fromEntries(
+  PRODUCT_UNIT_STATE_VALUES.map((state) => [state.toUpperCase(), state]),
+) as {
+  [K in Uppercase<(typeof PRODUCT_UNIT_STATE_VALUES)[number]>]: Lowercase<K>;
+};
+
+// ==================== WARRANTY_STATUSES ====================
+// Derived (not a DB enum): computed from product_units.warranty_started_at.
+
+export const WARRANTY_STATUS_VALUES = ['not_started', 'active', 'expired'] as const;
+
+export const WARRANTY_STATUSES = Object.fromEntries(
+  WARRANTY_STATUS_VALUES.map((status) => [status.toUpperCase(), status]),
+) as {
+  [K in Uppercase<(typeof WARRANTY_STATUS_VALUES)[number]>]: Lowercase<K>;
+};
+
+/** Warranty end = warranty_started_at plus this many years (API only, not stored). */
+export const PRODUCT_WARRANTY_YEARS = 1;
 
 // ==================== PRICE_OUTLIER_CAUSES ====================
 // Derived (not a DB enum): labels computed by the price-outliers report.

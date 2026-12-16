@@ -14,6 +14,8 @@ import {
   SUPPLIER_QUOTATION_EMAIL_STATUS_VALUES,
   INQUIRY_STATUS_VALUES,
   PERMISSION_VALUES,
+  PRODUCT_UNIT_STATE_VALUES,
+  WARRANTY_STATUS_VALUES,
   PRICE_OUTLIER_CAUSE_VALUES,
   AVERAGE_PRICE_GAP_CAUSE_VALUES,
   AVERAGE_PRICE_GAP_DIRECTION_VALUES,
@@ -52,6 +54,10 @@ export type JwtPayload = { id: string; type: TokenType };
 // ==================== ENUMS ====================
 
 export type Permission = (typeof PERMISSION_VALUES)[number];
+
+export type ProductUnitState = (typeof PRODUCT_UNIT_STATE_VALUES)[number];
+
+export type WarrantyStatus = (typeof WARRANTY_STATUS_VALUES)[number];
 
 export type PriceOutlierCause = (typeof PRICE_OUTLIER_CAUSE_VALUES)[number];
 
