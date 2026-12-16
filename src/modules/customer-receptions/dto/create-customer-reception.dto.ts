@@ -2,15 +2,13 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsDateString,
-  IsInt,
   IsNotEmpty,
   IsOptional,
-  IsPositive,
   IsString,
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsUuidString, TrimToNull } from 'src/utils/decorators';
+import { IsUuidString, Trim, TrimToNull } from 'src/utils/decorators';
 import { CreateCustomerReceptionMaterialItemDto } from './create-customer-reception-material-item.dto';
 import { CreateCustomerReceptionProductItemDto } from './create-customer-reception-product-item.dto';
 
@@ -20,10 +18,11 @@ export class CreateCustomerReceptionDto {
   @ApiProperty()
   contractId: string;
 
-  @IsInt()
-  @IsPositive()
+  @Trim()
+  @IsString()
+  @IsNotEmpty()
   @ApiProperty()
-  legacyNumber: number;
+  legacyNumber: string;
 
   @IsDateString()
   @IsNotEmpty()

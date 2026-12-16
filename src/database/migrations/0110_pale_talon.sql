@@ -1,0 +1,2 @@
+ALTER TYPE "public"."permission" ADD VALUE 'read_product_units' BEFORE 'add_material';--> statement-breakpoint
+ALTER TYPE "public"."permission" ADD VALUE 'print_product_units_list' BEFORE 'add_material';

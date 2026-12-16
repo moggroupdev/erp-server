@@ -242,7 +242,7 @@ export class BomsService {
   }
 
   public async copyFrom(dimensionId: string, copyBomDto: CopyBomDto, user: User) {
-    const { sourceDimensionId } = copyBomDto;
+    const { sourceDimensionId, productionSubDepartments } = copyBomDto;
 
     if (sourceDimensionId === dimensionId) {
       throw new BadRequestException(
@@ -269,7 +269,12 @@ export class BomsService {
       }
 
       const sourceItems = await tx.query.productStandardBoms.findMany({
-        where: eq(productStandardBoms.productDimensionId, sourceDimensionId),
+        where: and(
+          eq(productStandardBoms.productDimensionId, sourceDimensionId),
+          productionSubDepartments?.length
+            ? inArray(productStandardBoms.productionSubDepartment, productionSubDepartments)
+            : undefined,
+        ),
         columns: {
           materialCode: true,
           quantityRequired: true,
@@ -278,6 +283,7 @@ export class BomsService {
           mmSourcingType: true,
           legacyQuantity: true,
           noLongerUsed: true,
+          notes: true,
         },
         orderBy: [asc(productStandardBoms.productionSubDepartment), asc(productStandardBoms.materialCode)],
       });
@@ -285,8 +291,12 @@ export class BomsService {
       if (sourceItems.length === 0) {
         throw new ConflictException(
           translate(
-            `The source dimension ${sourceDimensionId} has no BOM items to copy.`,
-            `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد لنسخها.`,
+            productionSubDepartments?.length
+              ? `The source dimension ${sourceDimensionId} has no BOM items in the selected departments.`
+              : `The source dimension ${sourceDimensionId} has no BOM items to copy.`,
+            productionSubDepartments?.length
+              ? `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد في الأقسام المحددة.`
+              : `لا يحتوي المقاس المصدر ${sourceDimensionId} على بنود قائمة مواد لنسخها.`,
           ),
         );
       }

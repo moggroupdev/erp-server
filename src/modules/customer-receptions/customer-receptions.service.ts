@@ -4,7 +4,6 @@ import {
   ilike,
   inArray,
   isNull,
-  max,
   ne,
   or,
   sql,
@@ -85,9 +84,7 @@ export class CustomerReceptionsService {
         ilike(customerReceptions.code, `%${trimmed}%`),
         ilike(customerReceptions.notes, `%${trimmed}%`),
       ];
-      if (/^\d+$/.test(trimmed)) {
-        searchParts.push(eq(customerReceptions.legacyNumber, Number(trimmed)));
-      }
+      searchParts.push(ilike(customerReceptions.legacyNumber, `%${trimmed}%`));
       additionalConditions.push(or(...searchParts)!);
     }
 
@@ -141,9 +138,11 @@ export class CustomerReceptionsService {
   }
 
   public async getNextLegacyNumber() {
+    // legacy_number is text: take the numeric max over digit-only values (max on text would sort '9' above '10')
     const [row] = await this.db
-      .select({ maxLegacyNumber: max(customerReceptions.legacyNumber) })
-      .from(customerReceptions);
+      .select({ maxLegacyNumber: sql<string | null>`max(${customerReceptions.legacyNumber}::bigint)` })
+      .from(customerReceptions)
+      .where(sql`${customerReceptions.legacyNumber} ~ '^[0-9]{1,15}$'`);
 
     const maxLegacyNumber = row?.maxLegacyNumber;
     return { nextLegacyNumber: maxLegacyNumber == null ? 1 : Number(maxLegacyNumber) + 1 };
@@ -509,7 +508,7 @@ export class CustomerReceptionsService {
     }
   }
 
-  private async assertLegacyNumberAvailable(legacyNumber: number, excludeReceptionId: string | null = null) {
+  private async assertLegacyNumberAvailable(legacyNumber: string, excludeReceptionId: string | null = null) {
     const conditions: SQL[] = [eq(customerReceptions.legacyNumber, legacyNumber)];
     if (excludeReceptionId) {
       conditions.push(ne(customerReceptions.id, excludeReceptionId));

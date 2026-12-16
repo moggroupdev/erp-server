@@ -1,5 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, integer, index, foreignKey, unique, check } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, index, foreignKey, unique, check } from 'drizzle-orm/pg-core';
 import { createdAt, materialUnitEnum, numeric, positiveQuantityCheck } from './common';
 import { contracts, contractItems } from './contracts';
 import { deliveries } from './deliveries';
@@ -12,7 +12,7 @@ export const customerReceptions = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     code: text('code').unique().notNull(), // Format: REC-00000001
-    legacyNumber: integer('legacy_number').unique(), // @APP_CHECKED - Paper reception number; null on ERP-native receptions
+    legacyNumber: text('legacy_number').unique(), // @APP_CHECKED - Paper reception number (free text, trimmed); null on ERP-native receptions
     contractId: uuid('contract_id') // @APP_CHECKED - Every product unit and material line must belong to this contract
       .notNull()
       .references(() => contracts.id),
@@ -33,7 +33,10 @@ export const customerReceptions = pgTable(
     index('customer_receptions_installation_id_idx').on(table.installationId),
     index('customer_receptions_received_at_idx').on(table.receivedAt),
     index('customer_receptions_created_by_idx').on(table.createdBy),
-    check('customer_receptions_legacy_number_positive', sql`${table.legacyNumber} IS NULL OR ${table.legacyNumber} > 0`),
+    check(
+      'customer_receptions_legacy_number_nonblank',
+      sql`${table.legacyNumber} IS NULL OR length(btrim(${table.legacyNumber})) > 0`,
+    ),
   ],
 );
 
