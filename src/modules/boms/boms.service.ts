@@ -278,6 +278,7 @@ export class BomsService {
           mmSourcingType: true,
           legacyQuantity: true,
           noLongerUsed: true,
+          notes: true,
         },
         orderBy: [asc(productStandardBoms.productionSubDepartment), asc(productStandardBoms.materialCode)],
       });
