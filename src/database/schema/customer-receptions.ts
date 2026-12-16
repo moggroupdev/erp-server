@@ -20,7 +20,7 @@ export const customerReceptions = pgTable(
       .references(() => deliveries.id),
     installationId: uuid('installation_id') // @APP_CHECKED - When set, all items must belong to this installation
       .references(() => installations.id),
-    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(), // Warranty start date
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(), // Date the customer received the items
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by')

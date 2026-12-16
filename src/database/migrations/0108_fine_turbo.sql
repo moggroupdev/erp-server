@@ -1,0 +1,2 @@
+ALTER TABLE "product_units" ADD COLUMN "customer_received_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "product_units_customer_received_at_idx" ON "product_units" USING btree ("customer_received_at");

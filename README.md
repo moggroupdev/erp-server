@@ -70,7 +70,7 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 - Each delivery and installation belongs to one contract review; the site address is the contract review's `delivery_address_id` when set (not stored on the task). A null address means fulfillment at the factory on ERP-native contract reviews; legacy contract reviews never record a delivery location
 - Trips group deliveries, installations, and maintenance orders that travel together on the same vehicle across multiple addresses
 - Installation scheduling and assignment for on-site commissioning
-- Customer receptions: formal handover tied to one contract review when the customer receives product units and/or material quantities (factory pickup, after delivery, or after installation); starts the 1-year warranty period per unit
+- Customer receptions: formal handover tied to one contract review when the customer receives product units and/or material quantities (factory pickup, after delivery, or after installation)
 - Contract review completion when the project is finished or cancelled
 
 ### Maintenance & Service Contracts
@@ -128,7 +128,7 @@ For catalog items sourced from outside suppliers rather than built in-house, Pur
 
 Whether a unit was manufactured internally or received from a supplier, it eventually moves toward the customer. Each delivery and installation is tied to one contract review; the visit address comes from that contract review's delivery address when one is set, and is the factory when it is not. A delivery may include product units and material quantities (`delivery_material_items`) for the same contract. When multiple tasks travel on the same vehicle, they are grouped into a trip — a preview, delivery, installation, or maintenance visit to different addresses can share one trip.
 
-Customer reception is recorded separately when the customer physically receives units and material quantities — at the factory, after delivery, or after installation. Product units go on `customer_reception_items` (that handover starts the 1-year warranty). Material quantities go on `customer_reception_material_items`. When every product unit is received, every material line is fully delivered, and the project is accepted, the contract review is marked complete.
+Customer reception is recorded separately when the customer physically receives units and material quantities — at the factory, after delivery, or after installation. Product units go on `customer_reception_items`. Material quantities go on `customer_reception_material_items`. When every product unit is received, every material line is fully delivered, and the project is accepted, the contract review is marked complete.
 
 ### After-Sales Maintenance
 

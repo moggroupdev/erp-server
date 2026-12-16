@@ -346,6 +346,7 @@ export class ContractsService {
                 receivedAt: true,
                 deliveredAt: true,
                 installedAt: true,
+                customerReceivedAt: true,
                 warrantyStartedAt: true,
                 notes: true,
                 cancelledAt: true,

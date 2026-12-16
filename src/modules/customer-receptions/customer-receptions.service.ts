@@ -402,7 +402,7 @@ export class CustomerReceptionsService {
         );
       }
 
-      await this.syncWarrantyStartedAt(
+      await this.syncCustomerReceivedAt(
         tx,
         prepared.productItems.map((item) => item.productUnitId),
         [],
@@ -455,9 +455,9 @@ export class CustomerReceptionsService {
 
     const receivedAt = new Date(updateDto.receivedAt);
     const nextProductUnitIds = new Set(prepared.productItems.map((item) => item.productUnitId));
-    const previousProductUnitIds = existing.items.map((item) => item.productUnitId);
-    const removedProductUnitIds = previousProductUnitIds.filter((unitId) => !nextProductUnitIds.has(unitId));
-    const keptOrAddedProductUnitIds = [...nextProductUnitIds];
+    const removedProductUnitIds = existing.items
+      .map((item) => item.productUnitId)
+      .filter((unitId) => !nextProductUnitIds.has(unitId));
 
     await this.db.transaction(async (tx) => {
       await tx
@@ -470,7 +470,7 @@ export class CustomerReceptionsService {
 
       await this.replaceProductItems(tx, existing.id, existing.items, prepared.productItems);
       await this.replaceMaterialItems(tx, existing.id, existing.materialItems, prepared.materialItems);
-      await this.syncWarrantyStartedAt(tx, keptOrAddedProductUnitIds, removedProductUnitIds, receivedAt);
+      await this.syncCustomerReceivedAt(tx, [...nextProductUnitIds], removedProductUnitIds, receivedAt);
     });
 
     return this.get(existing.id);
@@ -931,23 +931,24 @@ export class CustomerReceptionsService {
     }
   }
 
-  private async syncWarrantyStartedAt(
-    tx: Tx,
-    setUnitIds: string[],
-    clearUnitIds: string[],
-    receivedAt: Date,
-  ) {
+  // Cache the reception date on units; skip rows already up to date, keep cancelled units untouched on clear
+  private async syncCustomerReceivedAt(tx: Tx, setUnitIds: string[], clearUnitIds: string[], receivedAt: Date) {
     if (setUnitIds.length > 0) {
       await tx
         .update(productUnits)
-        .set({ warrantyStartedAt: receivedAt })
-        .where(inArray(productUnits.id, setUnitIds));
+        .set({ customerReceivedAt: receivedAt })
+        .where(
+          and(
+            inArray(productUnits.id, setUnitIds),
+            or(isNull(productUnits.customerReceivedAt), ne(productUnits.customerReceivedAt, receivedAt)),
+          ),
+        );
     }
 
     if (clearUnitIds.length > 0) {
       await tx
         .update(productUnits)
-        .set({ warrantyStartedAt: null })
+        .set({ customerReceivedAt: null })
         .where(and(inArray(productUnits.id, clearUnitIds), isNull(productUnits.cancelledAt)));
     }
   }
