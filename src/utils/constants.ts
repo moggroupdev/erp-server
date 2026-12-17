@@ -109,6 +109,10 @@ export const PERMISSION_VALUES = [
   'add_product_dimension',
   'update_product_dimension',
   'delete_product_dimension',
+  'read_product_dimension_drawings',
+  'add_product_dimension_drawing',
+  'update_product_dimension_drawing',
+  'delete_product_dimension_drawing',
   'add_product_category',
   'update_product_category',
   'read_product_pricing_factor',
@@ -283,6 +287,19 @@ export const PRODUCT_SOURCE_TYPES = Object.fromEntries(
   PRODUCT_SOURCE_TYPE_VALUES.map((sourceType) => [sourceType.toUpperCase(), sourceType]),
 ) as {
   [K in Uppercase<(typeof PRODUCT_SOURCE_TYPE_VALUES)[number]>]: Lowercase<K>;
+};
+
+// ==================== PRODUCT_DIMENSION_DRAWING_KINDS ====================
+
+// Derived from the file extension (no DB column); `all` is the archive filter for every drawing.
+export const PRODUCT_DIMENSION_DRAWING_KIND_VALUES = ['all', 'pdf', 'image', 'dxf', 'sldprt', 'sldasm', 'slddrw'] as const;
+
+export type ProductDimensionDrawingKind = (typeof PRODUCT_DIMENSION_DRAWING_KIND_VALUES)[number];
+
+export const PRODUCT_DIMENSION_DRAWING_KINDS = Object.fromEntries(
+  PRODUCT_DIMENSION_DRAWING_KIND_VALUES.map((kind) => [kind.toUpperCase(), kind]),
+) as {
+  [K in Uppercase<ProductDimensionDrawingKind>]: Lowercase<K>;
 };
 
 // ==================== PRODUCT_BOM_STATUSES ====================

@@ -5,6 +5,8 @@ import {
   contractItems,
   contracts,
   customers,
+  materialCategoryMains,
+  materialCategorySubs,
   materials,
   productCategoryMains,
   productCategorySubs,
@@ -542,16 +544,15 @@ export class SalesReportsService {
     const where = this.contractsWhere(dateRange, customer.id);
     const activeLinesWhere = this.activeLinesWhere(dateRange, customer.id);
 
-    const [overview, byMonth, byLineKind, contractRows, productsList, suppliedProducts, materialsList] =
-      await Promise.all([
-        this.getOverview(where),
-        this.getByMonth(where),
-        this.getByLineKind(activeLinesWhere),
-        this.getCustomerContracts(where),
-        this.getItemSalesProducts(activeLinesWhere, sort, {}),
-        this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS]),
-        this.getItemSalesMaterials(activeLinesWhere, sort, [...WAREHOUSE_MATERIAL_TYPES]),
-      ]);
+    const [overview, byMonth, byLineKind, contractRows, productsList, suppliedProducts, materialsList] = await Promise.all([
+      this.getOverview(where),
+      this.getByMonth(where),
+      this.getByLineKind(activeLinesWhere),
+      this.getCustomerContracts(where),
+      this.getItemSalesProducts(activeLinesWhere, sort, {}),
+      this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS]),
+      this.getItemSalesMaterials(activeLinesWhere, sort, [...WAREHOUSE_MATERIAL_TYPES]),
+    ]);
 
     return {
       customer,
@@ -766,7 +767,7 @@ export class SalesReportsService {
       .where(where);
 
     return {
-      kind: (mode === 'supplied' ? 'supplied_product' : 'material') as 'supplied_product' | 'material',
+      kind: mode === 'supplied' ? 'supplied_product' : 'material',
       lineCount: Number(row?.lineCount ?? 0),
       contractCount: Number(row?.contractCount ?? 0),
       totalQuantity: Number(row?.totalQuantity ?? 0),
@@ -961,6 +962,10 @@ export class SalesReportsService {
         code: materials.code,
         title: materials.title,
         materialType: materials.materialType,
+        mainCategoryId: materialCategoryMains.id,
+        mainCategoryTitle: materialCategoryMains.title,
+        subCategoryId: materialCategorySubs.id,
+        subCategoryTitle: materialCategorySubs.title,
         lineCount: count(),
         contractCount: contractCountExpr,
         totalQuantity: lineQuantitySum,
@@ -970,14 +975,28 @@ export class SalesReportsService {
       .from(contractItems)
       .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
+      .innerJoin(materialCategoryMains, eq(materialCategorySubs.mainCategoryId, materialCategoryMains.id))
       .where(where)
-      .groupBy(materials.code, materials.title, materials.materialType)
-      .orderBy(...this.topRankingOrderBy(sort, materials.title));
+      .groupBy(
+        materials.code,
+        materials.title,
+        materials.materialType,
+        materialCategoryMains.id,
+        materialCategoryMains.title,
+        materialCategorySubs.id,
+        materialCategorySubs.title,
+      )
+      .orderBy(asc(materialCategoryMains.title), ...this.topRankingOrderBy(sort, materials.title));
 
     return rows.map((row) => ({
       code: row.code,
       title: row.title,
       materialType: row.materialType,
+      mainCategoryId: row.mainCategoryId,
+      mainCategoryTitle: row.mainCategoryTitle,
+      subCategoryId: row.subCategoryId,
+      subCategoryTitle: row.subCategoryTitle,
       lineCount: Number(row.lineCount),
       contractCount: Number(row.contractCount),
       totalQuantity: Number(row.totalQuantity),

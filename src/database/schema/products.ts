@@ -152,6 +152,30 @@ export const productProductionRoutes = pgTable(
   ],
 );
 
+// Working drawing files (PDF, images, DXF, SolidWorks) attached to a catalog dimension. Flat list, no revisions.
+export const productDimensionDrawings = pgTable(
+  'product_dimension_drawings',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    productDimensionId: uuid('product_dimension_id').notNull(),
+    title: text('title').notNull(), // @APP_CHECKED - Trimmed, non-empty, max 200 characters; not unique
+    originalFilename: text('original_filename').notNull(), // Basename shown on download
+    storedFilename: text('stored_filename').notNull().unique(), // @APP_CHECKED - uuid + lowercase allowed extension; under uploads/product-dimension-drawings/
+    createdAt,
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+  },
+  (table) => [
+    foreignKey({
+      name: 'pdd_product_dimension_id_fk',
+      columns: [table.productDimensionId],
+      foreignColumns: [productDimensions.id],
+    }),
+    index('pdd_product_dimension_id_idx').on(table.productDimensionId),
+  ],
+);
+
 // ============================== RELATIONS ==============================
 
 export const productsRelations = relations(products, ({ one, many }) => ({
@@ -181,6 +205,7 @@ export const productDimensionsRelations = relations(productDimensions, ({ one, m
     references: [users.id],
   }),
   standardBoms: many(productStandardBoms),
+  drawings: many(productDimensionDrawings),
   inquiryItems: many(inquiryItems),
   previewItems: many(previewItems),
   offerItems: many(offerItems),
@@ -198,6 +223,17 @@ export const productStandardBomsRelations = relations(productStandardBoms, ({ on
   }),
   createdBy: one(users, {
     fields: [productStandardBoms.createdBy],
+    references: [users.id],
+  }),
+}));
+
+export const productDimensionDrawingsRelations = relations(productDimensionDrawings, ({ one }) => ({
+  productDimension: one(productDimensions, {
+    fields: [productDimensionDrawings.productDimensionId],
+    references: [productDimensions.id],
+  }),
+  createdBy: one(users, {
+    fields: [productDimensionDrawings.createdBy],
     references: [users.id],
   }),
 }));

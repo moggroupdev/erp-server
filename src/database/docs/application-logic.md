@@ -357,6 +357,17 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - Sub `main_category_id` must exist in the matching mains table on create/update; a sub may move to another main when the new `(main, legacy_code)` pair is free. Materials and products store only `sub_category_id`, so a move does not rewrite those rows
 - Category rows are not deleted through the API; unused categories stay in the tree
 
+### Product dimension drawings (`product_dimension_drawings`)
+
+Working drawing files on a catalog dimension. Flat list, no revisions; files are independent (an SLDASM does not pull sibling parts).
+
+- `title` is trimmed, required, max 200 characters, not unique. PATCH changes the title only; replacing a file means delete and upload.
+- Allowed extensions (case-insensitive, checked on the original filename because CAD types arrive as a generic binary): `pdf`, `jpg`, `jpeg`, `png`, `webp`, `dxf`, `sldprt`, `sldasm`, `slddrw`. Max 10 MB per file.
+- `stored_filename` is `uuid + lowercase extension` under `uploads/product-dimension-drawings/`. Files are served only through the authenticated download endpoint, which uses `original_filename` as the download name.
+- The dimension must belong to the product code in the URL.
+- File kinds (`all`, `pdf`, `image`, `dxf`, `sldprt`, `sldasm`, `slddrw`) are derived from the extension and are not stored. `GET .../drawings/archive?kind=` streams a zip of the matching files (`all` means every file) named by `original_filename` (duplicates get ` (2)`, ` (3)`); files missing on disk are skipped and no match returns 404. It requires `read_product_dimension_drawings`.
+- Deleting a dimension removes its drawing rows in the same transaction and unlinks the files after commit. Drawings do not block dimension delete.
+
 ### Catalog pricing
 
 - `products.pricing_factor` — nullable; omit from create/update DTOs; set only via dedicated endpoint with `set_product_pricing_factor`; omit from product/BOM API responses unless the caller is admin or has `read_product_pricing_factor` / `set_product_pricing_factor`

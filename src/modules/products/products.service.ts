@@ -1,4 +1,5 @@
-import { randomInt } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
+import { createReadStream, existsSync } from 'fs';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import {
@@ -16,14 +17,28 @@ import {
   offerItems,
   previewItems,
   productCategorySubs,
+  productDimensionDrawings,
   productDimensions,
   productProductionRoutes,
   productStandardBoms,
   products,
 } from 'src/database/schema';
+import archiver from 'archiver';
+import { PRODUCT_DIMENSION_DRAWING_KINDS, type ProductDimensionDrawingKind } from 'src/utils/constants';
 import { QueryParams, User, UserWithRoleWithPermissions } from 'src/utils/types';
 import { translate } from 'src/utils/i18n/translate';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
+import { UploaderService } from 'src/utils/services/uploader.service';
+import {
+  PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY,
+  buildDrawingContentDisposition,
+  buildUniqueArchiveEntryName,
+  getDrawingKind,
+  resolveDrawingContentType,
+  resolveDrawingExtension,
+} from 'src/utils/helpers/product-dimension-drawing-file';
+import { decodeMulterOriginalName } from 'src/utils/helpers/supplier-advance-payment-certificate-file';
+import { CreateProductDimensionDrawingDto, UpdateProductDimensionDrawingDto } from './dto/product-dimension-drawing.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductDimensionDto } from './dto/create-product-dimension.dto';
@@ -34,6 +49,16 @@ import { SetProductPricingFactorDto } from './dto/set-product-pricing-factor.dto
 import { ExportProductsExcelQueryDto } from './dto/export-products-excel-query.dto';
 import { omitPricingFactorIfUnauthorized } from './product-pricing-factor.helper';
 import { buildProductsCatalogWorkbook } from './products-excel';
+
+export type MulterFile = {
+  fieldname: string;
+  originalname: string;
+  encoding: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+  path?: string;
+};
 
 type ProductDimensionDeleteImpact = {
   canDelete: boolean;
@@ -47,6 +72,7 @@ export class ProductsService {
   constructor(
     @Inject(DRIZZLE) private db: DrizzleDB,
     private queryBuilderService: QueryBuilderService,
+    private uploaderService: UploaderService,
   ) {}
 
   public async create(createProductDto: CreateProductDto, user: User) {
@@ -232,17 +258,28 @@ export class ProductsService {
     }
 
     try {
-      await this.db.transaction(async (tx) => {
+      const drawingFilenames = await this.db.transaction(async (tx) => {
         // Re-check on the same connection so the impact and DELETE stay aligned.
         const impact = await this.collectDimensionDeleteImpact(productCode, dimensionId, tx);
         if (!impact.canDelete) throw this.dimensionDeleteBlocked(impact);
+
+        // Drawings never block delete; they go with the dimension.
+        const drawings = await tx
+          .delete(productDimensionDrawings)
+          .where(eq(productDimensionDrawings.productDimensionId, dimensionId))
+          .returning({ storedFilename: productDimensionDrawings.storedFilename });
 
         const [deleted] = await tx
           .delete(productDimensions)
           .where(and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)))
           .returning({ id: productDimensions.id });
         if (!deleted) throw this.dimensionNotFound(dimensionId, productCode);
+        return drawings.map((drawing) => drawing.storedFilename);
       });
+
+      // Unlink only after commit so a rollback never loses files.
+      for (const filename of drawingFilenames)
+        this.uploaderService.deleteFile(filename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
     } catch (error) {
       if (error instanceof ConflictException || error instanceof NotFoundException) throw error;
       // Race: a new reference appeared between the impact check and the DELETE.
@@ -257,6 +294,160 @@ export class ProductsService {
       }
       throw error;
     }
+  }
+
+  // ========================= Dimension drawings =========================
+
+  public async listDrawings(productCode: string, dimensionId: string) {
+    await this.assertDimensionExists(productCode, dimensionId);
+    return await this.db.query.productDimensionDrawings.findMany({
+      where: eq(productDimensionDrawings.productDimensionId, dimensionId),
+      columns: { storedFilename: false },
+      orderBy: asc(productDimensionDrawings.createdAt),
+    });
+  }
+
+  public async addDrawing(
+    productCode: string,
+    dimensionId: string,
+    dto: CreateProductDimensionDrawingDto,
+    file: MulterFile | undefined,
+    user: User,
+  ) {
+    await this.assertDimensionExists(productCode, dimensionId);
+
+    if (!file) throw new BadRequestException(translate('A drawing file is required.', 'ملف الرسم مطلوب.'));
+    const extension = resolveDrawingExtension(file.originalname);
+    if (!extension) throw new BadRequestException(translate('This file type is not allowed.', 'نوع الملف غير مسموح به.'));
+
+    const storedFilename = this.uploaderService.saveFile(
+      file,
+      PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY,
+      `${randomUUID()}${extension}`,
+    );
+    if (!storedFilename) throw new BadRequestException(translate('Failed to save the file.', 'فشل حفظ الملف.'));
+
+    try {
+      const [drawing] = await this.db
+        .insert(productDimensionDrawings)
+        .values({
+          productDimensionId: dimensionId,
+          title: dto.title,
+          originalFilename: decodeMulterOriginalName(file.originalname),
+          storedFilename,
+          createdBy: user.id,
+        })
+        .returning();
+      return this.toDrawingResponse(drawing);
+    } catch (error) {
+      this.uploaderService.deleteFile(storedFilename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
+      throw error;
+    }
+  }
+
+  public async updateDrawingTitle(
+    productCode: string,
+    dimensionId: string,
+    drawingId: string,
+    dto: UpdateProductDimensionDrawingDto,
+  ) {
+    await this.getDrawing(productCode, dimensionId, drawingId);
+    const [updated] = await this.db
+      .update(productDimensionDrawings)
+      .set({ title: dto.title })
+      .where(eq(productDimensionDrawings.id, drawingId))
+      .returning();
+    return this.toDrawingResponse(updated);
+  }
+
+  public async deleteDrawing(productCode: string, dimensionId: string, drawingId: string) {
+    const existing = await this.getDrawing(productCode, dimensionId, drawingId);
+    await this.db.delete(productDimensionDrawings).where(eq(productDimensionDrawings.id, drawingId));
+    this.uploaderService.deleteFile(existing.storedFilename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
+  }
+
+  public async getDrawingFile(productCode: string, dimensionId: string, drawingId: string): Promise<StreamableFile> {
+    const drawing = await this.getDrawing(productCode, dimensionId, drawingId);
+    const filepath = this.uploaderService.getFilePath(drawing.storedFilename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
+    if (!filepath || !existsSync(filepath))
+      throw new NotFoundException(translate('The drawing file was not found on disk.', 'لم يتم العثور على ملف الرسم.'));
+
+    return new StreamableFile(createReadStream(filepath), {
+      type: resolveDrawingContentType(drawing.storedFilename),
+      disposition: buildDrawingContentDisposition(drawing.originalFilename, drawing.storedFilename),
+    });
+  }
+
+  public async getDrawingsArchive(
+    productCode: string,
+    dimensionId: string,
+    kind: ProductDimensionDrawingKind,
+  ): Promise<StreamableFile> {
+    await this.assertDimensionExists(productCode, dimensionId);
+    const drawings = await this.db.query.productDimensionDrawings.findMany({
+      where: eq(productDimensionDrawings.productDimensionId, dimensionId),
+      orderBy: asc(productDimensionDrawings.createdAt),
+    });
+
+    const usedNames = new Set<string>();
+    const entries: { filepath: string; name: string }[] = [];
+    for (const drawing of drawings) {
+      if (kind !== PRODUCT_DIMENSION_DRAWING_KINDS.ALL && getDrawingKind(drawing.storedFilename) !== kind) continue;
+      const filepath = this.uploaderService.getFilePath(drawing.storedFilename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
+      if (!filepath || !existsSync(filepath)) continue;
+      entries.push({
+        filepath,
+        name: buildUniqueArchiveEntryName(drawing.originalFilename, drawing.storedFilename, usedNames),
+      });
+    }
+
+    if (entries.length === 0)
+      throw new NotFoundException(translate('No drawings found to download.', 'لا توجد رسومات للتنزيل.'));
+
+    // PDFs and images are already compressed, so a fast level is enough.
+    const archive = archiver('zip', { zlib: { level: 1 } });
+    for (const entry of entries) archive.file(entry.filepath, { name: entry.name });
+    void archive.finalize();
+
+    return new StreamableFile(archive, {
+      type: 'application/zip',
+      disposition: buildDrawingContentDisposition(`${productCode}-drawings-${kind}.zip`, 'archive.zip'),
+    });
+  }
+
+  /** The stored (disk) name is internal; clients download through the file endpoint. */
+  private toDrawingResponse(drawing: typeof productDimensionDrawings.$inferSelect) {
+    return {
+      id: drawing.id,
+      productDimensionId: drawing.productDimensionId,
+      title: drawing.title,
+      originalFilename: drawing.originalFilename,
+      createdAt: drawing.createdAt,
+      createdBy: drawing.createdBy,
+    };
+  }
+
+  private async assertDimensionExists(productCode: string, dimensionId: string) {
+    const dimension = await this.db.query.productDimensions.findFirst({
+      where: and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)),
+      columns: { id: true },
+    });
+    if (!dimension) throw this.dimensionNotFound(dimensionId, productCode);
+  }
+
+  private async getDrawing(productCode: string, dimensionId: string, drawingId: string) {
+    await this.assertDimensionExists(productCode, dimensionId);
+    const drawing = await this.db.query.productDimensionDrawings.findFirst({
+      where: and(eq(productDimensionDrawings.id, drawingId), eq(productDimensionDrawings.productDimensionId, dimensionId)),
+    });
+    if (!drawing)
+      throw new NotFoundException(
+        translate(
+          `Drawing with ID ${drawingId} does not exist for dimension ${dimensionId}.`,
+          `لا يوجد رسم بالمعرف ${drawingId} للمقاس ${dimensionId}.`,
+        ),
+      );
+    return drawing;
   }
 
   // ========================= Production Routes =========================

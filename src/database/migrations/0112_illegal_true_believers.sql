@@ -1,0 +1,1 @@
+ALTER TYPE "public"."permission" ADD VALUE 'read_sales_customer_report' BEFORE 'add_product';

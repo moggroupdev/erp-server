@@ -1,0 +1,1 @@
+ALTER TYPE "public"."permission" ADD VALUE 'read_product_dimension_drawings' BEFORE 'add_product_dimension_drawing';

@@ -12,15 +12,24 @@ import {
   UseGuards,
   Query,
   Header,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { ApiListQueries } from 'src/utils/decorators';
 import { type QueryParams, type User } from 'src/utils/types';
 import { PermissionGuard } from 'src/modules/auth/guards/permission.guard';
 import { AllowedPermission } from 'src/modules/auth/decorators/allowed-permission.decorator';
 import { RequestUser } from 'src/modules/auth/decorators/request-user.decorator';
 import { PERMISSIONS } from 'src/utils/constants';
+import { DrawingUploadInterceptor } from 'src/utils/interceptors/drawing-upload.interceptor';
 import { ProductsService } from './products.service';
+import type { MulterFile } from './products.service';
+import {
+  CreateProductDimensionDrawingDto,
+  DrawingsArchiveQueryDto,
+  UpdateProductDimensionDrawingDto,
+} from './dto/product-dimension-drawing.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductDimensionDto } from './dto/create-product-dimension.dto';
@@ -148,6 +157,94 @@ export class ProductsController {
     @Body() deleteProductDimensionDto: DeleteProductDimensionDto,
   ) {
     return this.productsService.deleteDimension(code, dimensionId, deleteProductDimensionDto);
+  }
+
+  // ========================= Dimension drawings =========================
+
+  @Get(':code/dimensions/:dimensionId/drawings')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
+  @ApiBearerAuth()
+  listDrawings(@Param('code') code: string, @Param('dimensionId', ParseUUIDPipe) dimensionId: string) {
+    return this.productsService.listDrawings(code, dimensionId);
+  }
+
+  @Post(':code/dimensions/:dimensionId/drawings')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.ADD_PRODUCT_DIMENSION_DRAWING)
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        title: { type: 'string' },
+      },
+      required: ['file', 'title'],
+    },
+  })
+  @UseInterceptors(DrawingUploadInterceptor('file'))
+  addDrawing(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Body() dto: CreateProductDimensionDrawingDto,
+    @UploadedFile() file: MulterFile | undefined,
+    @RequestUser() user: User,
+  ) {
+    return this.productsService.addDrawing(code, dimensionId, dto, file, user);
+  }
+
+  @Patch(':code/dimensions/:dimensionId/drawings/:drawingId')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCT_DIMENSION_DRAWING)
+  @ApiBearerAuth()
+  updateDrawingTitle(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Param('drawingId', ParseUUIDPipe) drawingId: string,
+    @Body() dto: UpdateProductDimensionDrawingDto,
+  ) {
+    return this.productsService.updateDrawingTitle(code, dimensionId, drawingId, dto);
+  }
+
+  @Get(':code/dimensions/:dimensionId/drawings/archive')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
+  @ApiBearerAuth()
+  @Header('Cache-Control', 'no-store')
+  getDrawingsArchive(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Query() query: DrawingsArchiveQueryDto,
+  ) {
+    return this.productsService.getDrawingsArchive(code, dimensionId, query.kind);
+  }
+
+  @Get(':code/dimensions/:dimensionId/drawings/:drawingId/file')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
+  @ApiBearerAuth()
+  @Header('Cache-Control', 'no-store')
+  getDrawingFile(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Param('drawingId', ParseUUIDPipe) drawingId: string,
+  ) {
+    return this.productsService.getDrawingFile(code, dimensionId, drawingId);
+  }
+
+  @Delete(':code/dimensions/:dimensionId/drawings/:drawingId')
+  @HttpCode(204)
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.DELETE_PRODUCT_DIMENSION_DRAWING)
+  @ApiBearerAuth()
+  deleteDrawing(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Param('drawingId', ParseUUIDPipe) drawingId: string,
+  ) {
+    return this.productsService.deleteDrawing(code, dimensionId, drawingId);
   }
 
   // ========================= Production Routes =========================

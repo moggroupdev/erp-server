@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { GlobalExceptionFilter } from 'src/utils/filters/global-exception.filter';
 import { isDevelopmentMode } from 'src/utils/env';
+import { PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY } from 'src/utils/helpers/product-dimension-drawing-file';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 
@@ -36,6 +37,12 @@ async function bootstrap() {
   );
 
   app.useGlobalFilters(new GlobalExceptionFilter());
+
+  // Working drawings are served only through the authenticated download endpoint.
+  app.use(
+    `/${PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY}`,
+    (_req: unknown, res: { status: (code: number) => { end: () => void } }) => res.status(404).end(),
+  );
 
   // Serve static files from uploads directory
   app.useStaticAssets(join(process.cwd(), 'uploads'));
