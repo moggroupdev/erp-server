@@ -101,6 +101,7 @@ export const PERMISSION_VALUES = [
   'read_sales_contracts_summary_report',
   'read_sales_item_sales_report',
   'read_sales_product_history_report',
+  'read_sales_customer_report',
   'add_product',
   'read_products',
   'update_product',

@@ -38,6 +38,14 @@ const lineAmountSum = sql<number>`coalesce(sum(${contractItems.quantity} * ${con
 const lineQuantitySum = sql<number>`coalesce(sum(${contractItems.quantity}), 0)`;
 const unpricedLineCount = sql<number>`count(*) filter (where ${contractItems.unitPrice} is null)`;
 const contractCountExpr = countDistinct(contracts.id);
+const contractOriginExpr = sql<ContractOrigin>`
+  case
+    when ${contracts.offerId} is not null then 'offer'
+    when ${contracts.previewId} is not null then 'preview'
+    when ${contracts.inquiryId} is not null then 'inquiry_only'
+    else 'legacy'
+  end
+`;
 
 @Injectable()
 export class SalesReportsService {
@@ -51,7 +59,7 @@ export class SalesReportsService {
 
     const [overview, byMonth, byOrigin, byLineKind, topCustomers, topProducts, topSuppliedProducts, topMaterials] =
       await Promise.all([
-        this.getOverview(where, dateRange),
+        this.getOverview(where),
         this.getByMonth(where),
         this.getByOrigin(where),
         this.getByLineKind(activeLinesWhere),
@@ -98,21 +106,23 @@ export class SalesReportsService {
     };
   }
 
-  private contractsWhere(dateRange: { from?: Date; to?: Date }): SQL | undefined {
+  private contractsWhere(dateRange: { from?: Date; to?: Date }, customerId?: string): SQL | undefined {
     const conditions: SQL[] = [];
+    if (customerId) conditions.push(eq(contracts.customerId, customerId));
     if (dateRange.from) conditions.push(gte(contracts.createdAt, dateRange.from));
     if (dateRange.to) conditions.push(lte(contracts.createdAt, dateRange.to));
     return conditions.length > 0 ? and(...conditions) : undefined;
   }
 
-  private activeLinesWhere(dateRange: { from?: Date; to?: Date }): SQL {
+  private activeLinesWhere(dateRange: { from?: Date; to?: Date }, customerId?: string): SQL {
     const conditions: SQL[] = [isNull(contractItems.cancelledAt)];
+    if (customerId) conditions.push(eq(contracts.customerId, customerId));
     if (dateRange.from) conditions.push(gte(contracts.createdAt, dateRange.from));
     if (dateRange.to) conditions.push(lte(contracts.createdAt, dateRange.to));
     return and(...conditions)!;
   }
 
-  private async getOverview(where: SQL | undefined, dateRange: { from?: Date; to?: Date }) {
+  private async getOverview(where: SQL | undefined) {
     const cancelled = sql`${contracts.cancelledAt} is not null`;
     const completed = sql`${contracts.completedAt} is not null and ${contracts.cancelledAt} is null`;
     const notStarted = sql`${contracts.cancelledAt} is null and ${contracts.completedAt} is null and ${contracts.startedAt} is null`;
@@ -145,7 +155,6 @@ export class SalesReportsService {
       .from(contracts)
       .where(where);
 
-    const linesWhere = this.contractsWhere(dateRange);
     const [lineRow] = await this.db
       .select({
         activeLineCount: sql<number>`count(*) filter (where ${contractItems.cancelledAt} is null)`,
@@ -156,7 +165,7 @@ export class SalesReportsService {
       })
       .from(contractItems)
       .innerJoin(contracts, eq(contractItems.contractId, contracts.id))
-      .where(linesWhere);
+      .where(where);
 
     const notStartedCount = Number(row?.notStartedCount ?? 0);
     const inProgressCount = Number(row?.inProgressCount ?? 0);
@@ -217,14 +226,7 @@ export class SalesReportsService {
   }
 
   private async getByOrigin(where: SQL | undefined) {
-    const originExpr = sql<ContractOrigin>`
-      case
-        when ${contracts.offerId} is not null then 'offer'
-        when ${contracts.previewId} is not null then 'preview'
-        when ${contracts.inquiryId} is not null then 'inquiry_only'
-        else 'legacy'
-      end
-    `;
+    const originExpr = contractOriginExpr;
 
     const rows = await this.db
       .select({
@@ -513,6 +515,97 @@ export class SalesReportsService {
       mainCategoryId: categoryFilters.mainCategoryId ?? null,
       subCategoryId: categoryFilters.subCategoryId ?? null,
     };
+  }
+
+  public async getCustomerSales(params: { customerId: string; from?: string; to?: string; sort?: string }) {
+    const customerId = params.customerId?.trim();
+    if (!customerId) {
+      throw new NotFoundException(translate('Customer is required.', 'العميل مطلوب.'));
+    }
+
+    // Non-UUID ids would make Postgres throw; treat them as unknown customers.
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(customerId);
+    const [customer] = isUuid
+      ? await this.db
+          .select({ id: customers.id, code: customers.code, name: customers.name })
+          .from(customers)
+          .where(eq(customers.id, customerId))
+          .limit(1)
+      : [];
+
+    if (!customer) {
+      throw new NotFoundException(translate('Customer does not exist.', 'العميل غير موجود.'));
+    }
+
+    const sort = this.resolveTopSort(params.sort);
+    const dateRange = this.buildDateRange(params.from, params.to);
+    const where = this.contractsWhere(dateRange, customer.id);
+    const activeLinesWhere = this.activeLinesWhere(dateRange, customer.id);
+
+    const [overview, byMonth, byLineKind, contractRows, productsList, suppliedProducts, materialsList] =
+      await Promise.all([
+        this.getOverview(where),
+        this.getByMonth(where),
+        this.getByLineKind(activeLinesWhere),
+        this.getCustomerContracts(where),
+        this.getItemSalesProducts(activeLinesWhere, sort, {}),
+        this.getItemSalesMaterials(activeLinesWhere, sort, [MATERIAL_TYPES.SUPPLIED_PRODUCTS]),
+        this.getItemSalesMaterials(activeLinesWhere, sort, [...WAREHOUSE_MATERIAL_TYPES]),
+      ]);
+
+    return {
+      customer,
+      overview,
+      byMonth,
+      byLineKind,
+      contracts: contractRows,
+      products: productsList,
+      suppliedProducts,
+      materials: materialsList,
+      sort,
+    };
+  }
+
+  private async getCustomerContracts(where: SQL | undefined) {
+    const activeLineCount = sql<number>`count(${contractItems.id}) filter (where ${contractItems.cancelledAt} is null)`;
+
+    const rows = await this.db
+      .select({
+        id: contracts.id,
+        code: contracts.code,
+        legacyNumber: contracts.legacyNumber,
+        createdAt: contracts.createdAt,
+        startedAt: contracts.startedAt,
+        completedAt: contracts.completedAt,
+        cancelledAt: contracts.cancelledAt,
+        deliveryTime: contracts.deliveryTime,
+        totalAmount: contracts.totalAmount,
+        discountPct: contracts.discountPct,
+        origin: contractOriginExpr,
+        isFactoryFulfillment: sql<boolean>`${contracts.deliveryAddressId} is null`,
+        activeLineCount,
+      })
+      .from(contracts)
+      .leftJoin(contractItems, eq(contractItems.contractId, contracts.id))
+      .where(where)
+      .groupBy(contracts.id)
+      .orderBy(desc(contracts.createdAt), desc(contracts.code));
+
+    return rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      legacyNumber: row.legacyNumber,
+      createdAt: row.createdAt,
+      startedAt: row.startedAt,
+      completedAt: row.completedAt,
+      cancelledAt: row.cancelledAt,
+      deliveryTime: row.deliveryTime,
+      totalAmount: row.totalAmount == null ? null : Number(row.totalAmount),
+      discountPct: row.discountPct == null ? null : Number(row.discountPct),
+      origin: row.origin,
+      isFactoryFulfillment: Boolean(row.isFactoryFulfillment),
+      activeLineCount: Number(row.activeLineCount),
+    }));
   }
 
   private resolveItemSalesScope(scope?: string): 'all' | 'product' | 'supplied_product' | 'material' {
