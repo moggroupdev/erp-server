@@ -109,6 +109,7 @@ export const PERMISSION_VALUES = [
   'add_product_dimension',
   'update_product_dimension',
   'delete_product_dimension',
+  'read_product_dimension_drawings',
   'add_product_dimension_drawing',
   'update_product_dimension_drawing',
   'delete_product_dimension_drawing',

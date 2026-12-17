@@ -159,7 +159,7 @@ export class ProductsController {
 
   @Get(':code/dimensions/:dimensionId/drawings')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.READ_PRODUCT_BOMS)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
   @ApiBearerAuth()
   listDrawings(@Param('code') code: string, @Param('dimensionId', ParseUUIDPipe) dimensionId: string) {
     return this.productsService.listDrawings(code, dimensionId);
@@ -206,7 +206,7 @@ export class ProductsController {
 
   @Get(':code/dimensions/:dimensionId/drawings/:drawingId/file')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.READ_PRODUCT_BOMS)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
   @ApiBearerAuth()
   @Header('Cache-Control', 'no-store')
   getDrawingFile(
