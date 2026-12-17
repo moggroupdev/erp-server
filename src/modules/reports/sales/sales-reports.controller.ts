@@ -39,4 +39,17 @@ export class SalesReportsController {
   getProductHistory(@Query('productCode') productCode: string, @Query('from') from?: string, @Query('to') to?: string) {
     return this.service.getProductHistory({ productCode, from, to });
   }
+
+  @Get('customer-sales')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SALES_CUSTOMER_REPORT)
+  @ApiBearerAuth()
+  getCustomerSales(
+    @Query('customerId') customerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('sort') sort?: string,
+  ) {
+    return this.service.getCustomerSales({ customerId, from, to, sort });
+  }
 }
