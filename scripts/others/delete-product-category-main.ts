@@ -5,6 +5,8 @@ import { Pool } from 'pg';
 import { parseArgs } from 'node:util';
 import { stdin as input, stdout as output } from 'node:process';
 import * as readline from 'node:readline/promises';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as schema from '../../src/database/schema';
 import * as dotenv from 'dotenv';
 
@@ -313,9 +315,10 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
             .where(inArray(schema.productPurchaseOrderItems.contractItemId, contractItemIds))
         ).map((row) => row.id);
 
-  const [standardBomCount, routeCount, noteCount, inquiryItemCount, previewItemCount, offerItemCount] =
+  const [standardBomCount, drawingCount, routeCount, noteCount, inquiryItemCount, previewItemCount, offerItemCount] =
     await Promise.all([
       countIn(db, schema.productStandardBoms, schema.productStandardBoms.productDimensionId, dimensionIds),
+      countIn(db, schema.productDimensionDrawings, schema.productDimensionDrawings.productDimensionId, dimensionIds),
       countIn(db, schema.productProductionRoutes, schema.productProductionRoutes.productCode, productCodes),
       countIn(db, schema.productionPlanItemNotes, schema.productionPlanItemNotes.planItemId, planItemIds),
       itemFilter
@@ -586,6 +589,7 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
     { name: 'preview_items', count: previewItemCount },
     { name: 'offer_items', count: offerItemCount },
     { name: 'product_standard_boms', count: standardBomCount },
+    { name: 'product_dimension_drawings', count: drawingCount },
     { name: 'product_production_routes', count: routeCount },
     { name: 'product_dimensions', count: dimensionIds.length },
     { name: 'products', count: products.length },
@@ -731,7 +735,8 @@ async function deleteWhere(tx: Tx, table: PgTable, where: SQL, name: string): Pr
   return deleted.length;
 }
 
-async function deleteCategory(tx: Tx, scope: Scope): Promise<void> {
+/** Returns stored drawing filenames so the caller can unlink them after commit. */
+async function deleteCategory(tx: Tx, scope: Scope): Promise<string[]> {
   if (scope.planItemIds.length > 0) {
     const unlinked = await tx
       .update(schema.inventoryTransactions)
@@ -867,6 +872,17 @@ async function deleteCategory(tx: Tx, scope: Scope): Promise<void> {
     scope.dimensionIds,
     'product_standard_boms',
   );
+  const drawingFilenames: string[] = [];
+  if (scope.dimensionIds.length > 0) {
+    const drawings = await tx
+      .delete(schema.productDimensionDrawings)
+      .where(inArray(schema.productDimensionDrawings.productDimensionId, scope.dimensionIds))
+      .returning({ storedFilename: schema.productDimensionDrawings.storedFilename });
+    drawingFilenames.push(...drawings.map((row) => row.storedFilename));
+    logDeleted('product_dimension_drawings', drawings.length);
+  } else {
+    logDeleted('product_dimension_drawings', 0);
+  }
   await deleteIn(
     tx,
     schema.productProductionRoutes,
@@ -885,6 +901,19 @@ async function deleteCategory(tx: Tx, scope: Scope): Promise<void> {
   logDeleted('product_category_mains', mains.length);
   if (mains.length !== 1) {
     throw new Error(`Expected to delete 1 product_category_mains row, deleted ${mains.length}.`);
+  }
+
+  return drawingFilenames;
+}
+
+function unlinkDrawingFiles(filenames: string[]): void {
+  const dir = path.join(process.cwd(), 'uploads', 'product-dimension-drawings');
+  for (const filename of filenames) {
+    try {
+      fs.unlinkSync(path.join(dir, path.basename(filename)));
+    } catch {
+      // Best-effort: the file may already be gone.
+    }
   }
 }
 
@@ -947,15 +976,17 @@ async function main() {
     await confirmDeletion(scope.main.id);
 
     console.log('\nDeleting in one database transaction...');
-    await db.transaction(async (tx) => {
+    const drawingFilenames = await db.transaction(async (tx) => {
       transactionStarted = true;
       await tx.execute(sql`SET LOCAL statement_timeout = 0`);
       await tx.execute(sql`SET LOCAL idle_in_transaction_session_timeout = 0`);
 
-      await deleteCategory(tx, scope);
+      const filenames = await deleteCategory(tx, scope);
       await assertGone(tx, scope);
       console.log('\nPost-delete verification: main category and scoped catalog rows are gone.');
+      return filenames;
     });
+    unlinkDrawingFiles(drawingFilenames);
 
     console.log('\nDelete completed. Parent document headers were kept.');
   } catch (e) {

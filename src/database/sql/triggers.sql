@@ -596,7 +596,7 @@ BEGIN
       parent_record_id := p_row->>'product_code';
       root_table_name := 'products';
       root_record_id := parent_record_id;
-    WHEN 'product_standard_boms' THEN
+    WHEN 'product_standard_boms', 'product_dimension_drawings' THEN
       parent_table_name := 'product_dimensions';
       parent_record_id := p_row->>'product_dimension_id';
       root_table_name := 'products';
