@@ -10,7 +10,10 @@ import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
   // Create the Nest.js application
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Disable the default 100kb body parser so a higher limit can be set
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
+  app.useBodyParser('json', { limit: '5mb' });
+  app.useBodyParser('urlencoded', { limit: '5mb', extended: true });
 
   // Configure CORS
   app.enableCors({
