@@ -161,11 +161,8 @@ export class QueryBuilderService {
 
     // 2. Searching
     if (queryParams.keyword && searchableFields.length > 0) {
-      const keyword = queryParams.keyword as string;
-      const searchConditions = searchableFields
-        .filter((field) => tableColumns[field])
-        .map((field) => ilike(tableColumns[field], `%${keyword}%`));
-      if (searchConditions.length > 0) conditions.push(or(...searchConditions)!);
+      const searchCondition = buildKeywordCondition(tableColumns, searchableFields, queryParams.keyword as string);
+      if (searchCondition) conditions.push(searchCondition);
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -402,11 +399,8 @@ export class QueryBuilderService {
 
     const conditions: SQL[] = [];
     if (queryParams.keyword && searchableFields.length > 0) {
-      const keyword = queryParams.keyword as string;
-      const searchConditions = searchableFields
-        .filter((field) => tableColumns[field])
-        .map((field) => ilike(tableColumns[field], `%${keyword}%`));
-      if (searchConditions.length > 0) conditions.push(or(...searchConditions)!);
+      const searchCondition = buildKeywordCondition(tableColumns, searchableFields, queryParams.keyword as string);
+      if (searchCondition) conditions.push(searchCondition);
     }
 
     const filterWhere = conditions.length > 0 ? and(...conditions) : undefined;
@@ -486,6 +480,30 @@ export class QueryBuilderService {
     }
     return selected;
   }
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Keyword search: ILIKE on `searchableFields`, plus an exact `id` match when the
+ * keyword is a full UUID (uuid columns cannot use ILIKE, and a non-UUID value would throw).
+ */
+function buildKeywordCondition(
+  tableColumns: Record<string, PgColumn>,
+  searchableFields: string[],
+  keyword: string,
+): SQL | undefined {
+  const searchConditions: SQL[] = searchableFields
+    .filter((field) => tableColumns[field])
+    .map((field) => ilike(tableColumns[field], `%${keyword}%`));
+
+  const idColumn = tableColumns['id'];
+  const trimmed = keyword.trim();
+  if (idColumn && idColumn.dataType === 'string' && UUID_REGEX.test(trimmed)) {
+    searchConditions.push(eq(idColumn, trimmed));
+  }
+
+  return searchConditions.length > 0 ? or(...searchConditions) : undefined;
 }
 
 function parseValue(column: PgColumn, value: unknown): number | boolean | Date | string {
