@@ -365,6 +365,7 @@ Working drawing files on a catalog dimension. Flat list, no revisions; files are
 - Allowed extensions (case-insensitive, checked on the original filename because CAD types arrive as a generic binary): `pdf`, `jpg`, `jpeg`, `png`, `webp`, `dxf`, `sldprt`, `sldasm`, `slddrw`. Max 10 MB per file.
 - `stored_filename` is `uuid + lowercase extension` under `uploads/product-dimension-drawings/`. Files are served only through the authenticated download endpoint, which uses `original_filename` as the download name.
 - The dimension must belong to the product code in the URL.
+- File kinds (`all`, `pdf`, `image`, `dxf`, `sldprt`, `sldasm`, `slddrw`) are derived from the extension and are not stored. `GET .../drawings/archive?kind=` streams a zip of the matching files (`all` means every file) named by `original_filename` (duplicates get ` (2)`, ` (3)`); files missing on disk are skipped and no match returns 404. It requires `read_product_dimension_drawings`.
 - Deleting a dimension removes its drawing rows in the same transaction and unlinks the files after commit. Drawings do not block dimension delete.
 
 ### Catalog pricing

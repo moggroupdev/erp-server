@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { PRODUCT_DIMENSION_DRAWING_KIND_VALUES, type ProductDimensionDrawingKind } from 'src/utils/constants';
 import { PRODUCT_DIMENSION_DRAWING_TITLE_MAX_LENGTH } from 'src/utils/helpers/product-dimension-drawing-file';
 
 export class CreateProductDimensionDrawingDto {
@@ -13,3 +14,9 @@ export class CreateProductDimensionDrawingDto {
 }
 
 export class UpdateProductDimensionDrawingDto extends CreateProductDimensionDrawingDto {}
+
+export class DrawingsArchiveQueryDto {
+  @IsIn(PRODUCT_DIMENSION_DRAWING_KIND_VALUES)
+  @ApiProperty({ enum: PRODUCT_DIMENSION_DRAWING_KIND_VALUES })
+  kind: ProductDimensionDrawingKind;
+}

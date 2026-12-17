@@ -25,7 +25,11 @@ import { PERMISSIONS } from 'src/utils/constants';
 import { DrawingUploadInterceptor } from 'src/utils/interceptors/drawing-upload.interceptor';
 import { ProductsService } from './products.service';
 import type { MulterFile } from './products.service';
-import { CreateProductDimensionDrawingDto, UpdateProductDimensionDrawingDto } from './dto/product-dimension-drawing.dto';
+import {
+  CreateProductDimensionDrawingDto,
+  DrawingsArchiveQueryDto,
+  UpdateProductDimensionDrawingDto,
+} from './dto/product-dimension-drawing.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateProductDimensionDto } from './dto/create-product-dimension.dto';
@@ -202,6 +206,19 @@ export class ProductsController {
     @Body() dto: UpdateProductDimensionDrawingDto,
   ) {
     return this.productsService.updateDrawingTitle(code, dimensionId, drawingId, dto);
+  }
+
+  @Get(':code/dimensions/:dimensionId/drawings/archive')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_PRODUCT_DIMENSION_DRAWINGS)
+  @ApiBearerAuth()
+  @Header('Cache-Control', 'no-store')
+  getDrawingsArchive(
+    @Param('code') code: string,
+    @Param('dimensionId', ParseUUIDPipe) dimensionId: string,
+    @Query() query: DrawingsArchiveQueryDto,
+  ) {
+    return this.productsService.getDrawingsArchive(code, dimensionId, query.kind);
   }
 
   @Get(':code/dimensions/:dimensionId/drawings/:drawingId/file')

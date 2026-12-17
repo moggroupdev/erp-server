@@ -289,6 +289,19 @@ export const PRODUCT_SOURCE_TYPES = Object.fromEntries(
   [K in Uppercase<(typeof PRODUCT_SOURCE_TYPE_VALUES)[number]>]: Lowercase<K>;
 };
 
+// ==================== PRODUCT_DIMENSION_DRAWING_KINDS ====================
+
+// Derived from the file extension (no DB column); `all` is the archive filter for every drawing.
+export const PRODUCT_DIMENSION_DRAWING_KIND_VALUES = ['all', 'pdf', 'image', 'dxf', 'sldprt', 'sldasm', 'slddrw'] as const;
+
+export type ProductDimensionDrawingKind = (typeof PRODUCT_DIMENSION_DRAWING_KIND_VALUES)[number];
+
+export const PRODUCT_DIMENSION_DRAWING_KINDS = Object.fromEntries(
+  PRODUCT_DIMENSION_DRAWING_KIND_VALUES.map((kind) => [kind.toUpperCase(), kind]),
+) as {
+  [K in Uppercase<ProductDimensionDrawingKind>]: Lowercase<K>;
+};
+
 // ==================== PRODUCT_BOM_STATUSES ====================
 
 export const PRODUCT_BOM_STATUS_VALUES = ['draft', 'in_review', 'ready'] as const;

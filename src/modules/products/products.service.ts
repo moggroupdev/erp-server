@@ -23,6 +23,8 @@ import {
   productStandardBoms,
   products,
 } from 'src/database/schema';
+import archiver from 'archiver';
+import { PRODUCT_DIMENSION_DRAWING_KINDS, type ProductDimensionDrawingKind } from 'src/utils/constants';
 import { QueryParams, User, UserWithRoleWithPermissions } from 'src/utils/types';
 import { translate } from 'src/utils/i18n/translate';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
@@ -30,6 +32,8 @@ import { UploaderService } from 'src/utils/services/uploader.service';
 import {
   PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY,
   buildDrawingContentDisposition,
+  buildUniqueArchiveEntryName,
+  getDrawingKind,
   resolveDrawingContentType,
   resolveDrawingExtension,
 } from 'src/utils/helpers/product-dimension-drawing-file';
@@ -371,6 +375,43 @@ export class ProductsService {
     return new StreamableFile(createReadStream(filepath), {
       type: resolveDrawingContentType(drawing.storedFilename),
       disposition: buildDrawingContentDisposition(drawing.originalFilename, drawing.storedFilename),
+    });
+  }
+
+  public async getDrawingsArchive(
+    productCode: string,
+    dimensionId: string,
+    kind: ProductDimensionDrawingKind,
+  ): Promise<StreamableFile> {
+    await this.assertDimensionExists(productCode, dimensionId);
+    const drawings = await this.db.query.productDimensionDrawings.findMany({
+      where: eq(productDimensionDrawings.productDimensionId, dimensionId),
+      orderBy: asc(productDimensionDrawings.createdAt),
+    });
+
+    const usedNames = new Set<string>();
+    const entries: { filepath: string; name: string }[] = [];
+    for (const drawing of drawings) {
+      if (kind !== PRODUCT_DIMENSION_DRAWING_KINDS.ALL && getDrawingKind(drawing.storedFilename) !== kind) continue;
+      const filepath = this.uploaderService.getFilePath(drawing.storedFilename, PRODUCT_DIMENSION_DRAWING_SUBDIRECTORY);
+      if (!filepath || !existsSync(filepath)) continue;
+      entries.push({
+        filepath,
+        name: buildUniqueArchiveEntryName(drawing.originalFilename, drawing.storedFilename, usedNames),
+      });
+    }
+
+    if (entries.length === 0)
+      throw new NotFoundException(translate('No drawings found to download.', 'لا توجد رسومات للتنزيل.'));
+
+    // PDFs and images are already compressed, so a fast level is enough.
+    const archive = archiver('zip', { zlib: { level: 1 } });
+    for (const entry of entries) archive.file(entry.filepath, { name: entry.name });
+    void archive.finalize();
+
+    return new StreamableFile(archive, {
+      type: 'application/zip',
+      disposition: buildDrawingContentDisposition(`${productCode}-drawings-${kind}.zip`, 'archive.zip'),
     });
   }
 
