@@ -15,6 +15,7 @@ import {
 } from 'src/database/schema';
 import { LINE_ITEM_TYPES, MATERIAL_TYPES } from 'src/utils/constants';
 import { translate } from 'src/utils/i18n/translate';
+import { getSalesContractReceptionsReport } from './sales-contract-receptions';
 
 const WAREHOUSE_MATERIAL_TYPES = [
   MATERIAL_TYPES.RAW_MATERIALS,
@@ -52,6 +53,11 @@ const contractOriginExpr = sql<ContractOrigin>`
 @Injectable()
 export class SalesReportsService {
   constructor(@Inject(DRIZZLE) private db: DrizzleDB) {}
+
+  public async getContractReceptions(params: { from?: string; to?: string }) {
+    const dateRange = this.buildDateRange(params.from, params.to);
+    return getSalesContractReceptionsReport(this.db, this.contractsWhere(dateRange));
+  }
 
   public async getContractsSummary(params: { from?: string; to?: string; sort?: string }) {
     const sort = this.resolveTopSort(params.sort);
