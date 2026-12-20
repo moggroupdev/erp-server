@@ -24,7 +24,7 @@ export const productUnits = pgTable(
     installedAt: timestamp('installed_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from installations.completed_at via installation_items
     customerReceivedAt: timestamp('customer_received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from customer_receptions.received_at via customer_reception_items
     warrantyStartedAt: timestamp('warranty_started_at', { withTimezone: true }), // Warranty start; independent of customer receptions
-    cancelledAt: timestamp('cancelled_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when parent contract_item is cancelled/replaced, or unit dropped on quantity decrease
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the unit is dropped on quantity decrease, on native line cancel/replace, or when a contract review cancel requests unit cancel; not implied by parent-line cancel alone
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by')

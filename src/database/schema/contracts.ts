@@ -53,9 +53,9 @@ export const contracts = pgTable(
     // Contract review status can be deduced from these dates:
     startedAt: timestamp('started_at', { withTimezone: true }), // Work order start date (تاريخ بداية أمر الشغل)
     completedAt: timestamp('completed_at', { withTimezone: true }),
-    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
-    cancelledBy: uuid('cancelled_by').references(() => users.id),
-    cancellationReason: text('cancellation_reason'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }), // @APP_CHECKED - Set only via POST /contracts/:id/cancel; if started_at is in the future, stamped as started_at
+    cancelledBy: uuid('cancelled_by').references(() => users.id), // @APP_CHECKED - Request user on cancel; null when not cancelled
+    cancellationReason: text('cancellation_reason'), // @APP_CHECKED - Required trimmed non-empty reason on cancel; null when not cancelled
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by')
@@ -121,7 +121,7 @@ export const contractItems = pgTable(
       .notNull()
       .references(() => users.id), // May differ from contract creator when lines are appended later
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
-    cancelledBy: uuid('cancelled_by').references(() => users.id), // Null when cancelled via parent contract review cascade
+    cancelledBy: uuid('cancelled_by').references(() => users.id), // Null when cancelled via parent contract review cascade (cancelled_at only)
     cancellationReason: text('cancellation_reason'), // Set on the old row when cancelled or replaced
     previousVersionId: uuid('previous_version_id').references((): AnyPgColumn => contractItems.id), // Set on replacement rows only — cancel-and-replace history link
   },

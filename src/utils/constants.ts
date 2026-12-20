@@ -56,6 +56,7 @@ export const PERMISSION_VALUES = [
   'read_contracts',
   'add_legacy_contract',
   'update_legacy_contract',
+  'cancel_contract',
   'read_customer_receptions',
   'add_customer_reception',
   'update_customer_reception',

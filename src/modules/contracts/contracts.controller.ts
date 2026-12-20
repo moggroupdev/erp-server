@@ -7,6 +7,7 @@ import { PERMISSIONS } from 'src/utils/constants';
 import { ApiListQueries } from 'src/utils/decorators';
 import { type QueryParams, type User } from 'src/utils/types';
 import { ContractsService } from './contracts.service';
+import { CancelContractDto } from './dto/cancel-contract.dto';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
 import { ValidateLegacyContractDto } from './dto/validate-legacy-contract.dto';
@@ -92,6 +93,18 @@ export class ContractsController {
     @RequestUser() user: User,
   ) {
     return this.contractsService.updateLegacy(id, updateDto, user);
+  }
+
+  @Post(':id/cancel')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.CANCEL_CONTRACT)
+  @ApiBearerAuth()
+  cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() cancelDto: CancelContractDto,
+    @RequestUser() user: User,
+  ) {
+    return this.contractsService.cancel(id, cancelDto, user);
   }
 
   @Get()

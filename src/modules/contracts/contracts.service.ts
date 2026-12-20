@@ -30,6 +30,7 @@ import { translate } from 'src/utils/i18n/translate';
 import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
 import { type LineItemType, type MaterialUnit, type QueryParams, type User } from 'src/utils/types';
+import { CancelContractDto } from './dto/cancel-contract.dto';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { CreateLegacyContractItemDto } from './dto/create-legacy-contract-item.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
@@ -858,6 +859,92 @@ export class ContractsService {
         .returning();
 
       return contract;
+    });
+  }
+
+  public async cancel(id: string, dto: CancelContractDto, user: User) {
+    const existing = await this.db.query.contracts.findFirst({
+      where: eq(contracts.id, id),
+      columns: { id: true, startedAt: true, cancelledAt: true, completedAt: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(
+        translate(`Contract review with ID ${id} does not exist.`, `لا توجد مراجعة عقد بالمعرف ${id}.`),
+      );
+    }
+    if (existing.cancelledAt) {
+      throw new ConflictException(
+        translate('This contract review is already cancelled.', 'مراجعة العقد ملغاة بالفعل.'),
+      );
+    }
+    if (existing.completedAt) {
+      throw new ConflictException(
+        translate('A completed contract review cannot be cancelled.', 'لا يمكن إلغاء مراجعة عقد مكتملة.'),
+      );
+    }
+
+    const now = new Date();
+    // Keep cancelled_at >= started_at when the work order has not started yet.
+    const cancelledAt = existing.startedAt && existing.startedAt > now ? existing.startedAt : now;
+
+    return await this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(contracts)
+        .set({
+          cancelledAt,
+          cancelledBy: user.id,
+          cancellationReason: dto.cancellationReason,
+          totalAmount: 0,
+        })
+        .where(and(eq(contracts.id, id), isNull(contracts.cancelledAt), isNull(contracts.completedAt)))
+        .returning({ id: contracts.id });
+
+      if (!updated) {
+        throw new ConflictException(
+          translate(
+            'This contract review is no longer open and cannot be cancelled.',
+            'مراجعة العقد لم تعد مفتوحة ولا يمكن إلغاؤها.',
+          ),
+        );
+      }
+
+      await tx
+        .update(contractItems)
+        .set({ cancelledAt })
+        .where(and(eq(contractItems.contractId, id), isNull(contractItems.cancelledAt)));
+
+      if (dto.cancelUnitsAndPlans) {
+        const itemRows = await tx
+          .select({ id: contractItems.id })
+          .from(contractItems)
+          .where(eq(contractItems.contractId, id));
+        const itemIds = itemRows.map((row) => row.id);
+
+        if (itemIds.length > 0) {
+          const unitRows = await tx
+            .select({ id: productUnits.id })
+            .from(productUnits)
+            .where(and(inArray(productUnits.contractItemId, itemIds), isNull(productUnits.cancelledAt)));
+          const unitIds = unitRows.map((row) => row.id);
+
+          if (unitIds.length > 0) {
+            await tx.update(productUnits).set({ cancelledAt }).where(inArray(productUnits.id, unitIds));
+            await tx
+              .update(productionPlanItems)
+              .set({ cancelledAt })
+              .where(
+                and(
+                  inArray(productionPlanItems.productUnitId, unitIds),
+                  isNull(productionPlanItems.cancelledAt),
+                  isNull(productionPlanItems.completedAt),
+                ),
+              );
+          }
+        }
+      }
+
+      return { id: updated.id };
     });
   }
 
