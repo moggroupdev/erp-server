@@ -806,6 +806,13 @@
       "when": 1797502951630,
       "tag": "0114_special_gravity",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797765087389,
+      "tag": "0115_needy_lady_bullseye",
+      "breakpoints": true
     }
   ]
 }

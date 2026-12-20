@@ -52,4 +52,12 @@ export class SalesReportsController {
   ) {
     return this.service.getCustomerSales({ customerId, from, to, sort });
   }
+
+  @Get('contract-receptions')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_SALES_CONTRACT_RECEPTION_REPORT)
+  @ApiBearerAuth()
+  getContractReceptions(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.getContractReceptions({ from, to });
+  }
 }

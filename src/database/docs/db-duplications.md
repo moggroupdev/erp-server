@@ -60,7 +60,7 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 | `product_units.delivered_at`            | Parent `deliveries.completed_at` via `delivery_items`                                                                                                                                                                            |
 | `product_units.installed_at`            | Parent `installations.completed_at` via `installation_items`                                                                                                                                                                     |
 | `product_units.customer_received_at`    | Parent `customer_receptions.received_at` via `customer_reception_items`                                                                                                                                                          |
-| `product_units.cancelled_at`            | Parent `contract_items` cancelled/replaced, or unit dropped on quantity decrease                                                                                                                                                 |
+| `product_units.cancelled_at`            | Unit dropped on quantity decrease, native line cancel/replace, or a contract review cancel that requests unit cancel. Parent-line cancel alone does not set it                                                                   |
 
 **Concurrency:** use `sql\`quantity + ${n}`for`materials.quantity` — never read-modify-write in Node.
 
