@@ -68,10 +68,6 @@ function sameInstant(left: Date | null, right: Date | null) {
   return left.getTime() === right.getTime();
 }
 
-function tempUniqueValue(prefix: string, id: string) {
-  return `${prefix}${id.replace(/-/g, '')}`;
-}
-
 function legacyTotalAmount(items: { quantity: number; unitPrice: number | null }[]) {
   return items.reduce<number | null>((sum, item) => {
     if (sum == null || item.unitPrice == null) return null;
@@ -436,8 +432,11 @@ export class ContractsService {
   }
 
   public async validateLegacyUnits(dto: ValidateLegacyContractUnitsDto | ValidateUpdateLegacyContractUnitsDto) {
-    if (dto.contractId) await this.assertOpenLegacyContract(dto.contractId);
+    const existing = dto.contractId ? await this.loadOpenLegacyForUpdate(dto.contractId) : null;
     const { serials, supplierSerials } = await this.assertLegacyContractItems(dto.items);
+    if (existing) {
+      this.assertKeptUnitSerialsUnchanged(existing.items, dto.items as UpdateLegacyContractItemDto[]);
+    }
     await this.assertSerialsAvailable(serials, supplierSerials, dto.contractId);
     return { ok: true as const };
   }
@@ -586,6 +585,8 @@ export class ContractsService {
           );
         }
       }
+
+      this.assertKeptUnitSerialsUnchanged([existingItem], [item]);
     }
 
     const keptItemIds = new Set(payloadItemIds);
@@ -622,11 +623,7 @@ export class ContractsService {
     return await this.db.transaction(async (tx) => {
       const keptUnitsToUpdate: {
         id: string;
-        serialNumber: string;
-        supplierSerialNumber: string | null;
         producedAt: Date | null;
-        serialChanged: boolean;
-        supplierSerialChanged: boolean;
       }[] = [];
 
       for (const item of dto.items) {
@@ -634,39 +631,17 @@ export class ContractsService {
         const existingItem = existingItemById.get(item.id)!;
         const existingUnits = existingItem.productUnits.filter((unit) => unit.cancelledAt == null);
         const existingUnitById = new Map(existingUnits.map((unit) => [unit.id, unit]));
-        const dimension = dimensionById.get(item.productDimensionId!)!;
-        const product = productByCode.get(dimension.productCode);
-        const imported = product?.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
 
         for (const unit of item.units ?? []) {
           if (!unit.id) continue;
           const existingUnit = existingUnitById.get(unit.id)!;
-          const nextSupplier = imported ? unit.supplierSerialNumber : null;
           const nextProducedAt = unit.producedAt ? new Date(unit.producedAt) : null;
-          const serialChanged = existingUnit.serialNumber !== unit.serialNumber;
-          const supplierSerialChanged = (existingUnit.supplierSerialNumber ?? null) !== (nextSupplier ?? null);
-          const producedChanged = !sameInstant(existingUnit.producedAt, nextProducedAt);
-          if (!serialChanged && !supplierSerialChanged && !producedChanged) continue;
+          if (sameInstant(existingUnit.producedAt, nextProducedAt)) continue;
           keptUnitsToUpdate.push({
             id: unit.id,
-            serialNumber: unit.serialNumber,
-            supplierSerialNumber: nextSupplier ?? null,
             producedAt: nextProducedAt,
-            serialChanged,
-            supplierSerialChanged,
           });
         }
-      }
-
-      for (const unit of keptUnitsToUpdate) {
-        if (!unit.serialChanged && !unit.supplierSerialChanged) continue;
-        await tx
-          .update(productUnits)
-          .set({
-            ...(unit.serialChanged ? { serialNumber: tempUniqueValue('tmp', unit.id) } : {}),
-            ...(unit.supplierSerialChanged ? { supplierSerialNumber: tempUniqueValue('tmps', unit.id) } : {}),
-          })
-          .where(eq(productUnits.id, unit.id));
       }
 
       if (unitsToDelete.length > 0) {
@@ -682,8 +657,6 @@ export class ContractsService {
         await tx
           .update(productUnits)
           .set({
-            serialNumber: unit.serialNumber,
-            supplierSerialNumber: unit.supplierSerialNumber,
             producedAt: unit.producedAt,
           })
           .where(eq(productUnits.id, unit.id));
@@ -1353,6 +1326,55 @@ export class ContractsService {
       columns: { id: true },
     });
     return units.map((unit) => unit.id);
+  }
+
+  private assertKeptUnitSerialsUnchanged(
+    existingItems: {
+      id: string;
+      cancelledAt?: Date | null;
+      productUnits: {
+        id: string;
+        serialNumber: string;
+        supplierSerialNumber: string | null;
+        cancelledAt: Date | null;
+      }[];
+    }[],
+    items: UpdateLegacyContractItemDto[],
+  ) {
+    const existingItemById = new Map(
+      existingItems.filter((item) => item.cancelledAt == null).map((item) => [item.id, item]),
+    );
+
+    for (const item of items) {
+      if (!item.id || !isProductLine(item)) continue;
+      const existingItem = existingItemById.get(item.id);
+      if (!existingItem) continue;
+
+      const existingUnitById = new Map(
+        existingItem.productUnits.filter((unit) => unit.cancelledAt == null).map((unit) => [unit.id, unit]),
+      );
+
+      for (const unit of item.units ?? []) {
+        if (!unit.id) continue;
+        const existingUnit = existingUnitById.get(unit.id);
+        if (!existingUnit) continue;
+
+        if (existingUnit.serialNumber !== unit.serialNumber) {
+          throw new BadRequestException(
+            translate(
+              `Serial number ${existingUnit.serialNumber} cannot be changed.`,
+              `لا يمكن تغيير الرقم التسلسلي ${existingUnit.serialNumber}.`,
+            ),
+          );
+        }
+
+        if ((existingUnit.supplierSerialNumber ?? null) !== (unit.supplierSerialNumber ?? null)) {
+          throw new BadRequestException(
+            translate('Supplier serial number cannot be changed.', 'لا يمكن تغيير الرقم التسلسلي للمورد.'),
+          );
+        }
+      }
+    }
   }
 
   private assertUniqueIds(ids: string[], kind: 'item' | 'unit') {
