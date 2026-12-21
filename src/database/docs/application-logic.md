@@ -284,6 +284,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
     - `externally_manufactured` — flatten recipe **plus** manufacturing cost = last non-cancelled `outsourcing_order_items.unit_manufacturing_cost` for that MM (normalized to base unit), same pattern as last purchase price. When that last outsourcing cost is missing, BOM display may use `materials.market_manufacturing_cost` as a per-row override (page state only; not persisted on the BOM)
   - Legacy MM lines may still be null until the user re-selects; treat like purchased for costing (own price, no recipe, no mfg cost)
   - Internal/external lines should have a recipe in `manufactured_material_boms`; empty recipe yields component cost 0 (not hard-blocked)
+  - MM recipe quantities are per one **base** unit of the manufactured material. Scale component requirements by the product BOM line quantity converted to that base unit, not by the entered quantity when the line uses an alternate unit.
 - `production_plan_items.production_stage` — must exist in unit's product routing; complete only after prior `sequence_order` step
 - `product_production_routes.sequence_order` — must be in a step order
 - `product_production_routes.completion_percentage` — routes for a product must sum to 100%; validate on route create/update/delete
