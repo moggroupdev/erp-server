@@ -23,6 +23,8 @@ import {
   customerReceptionItems,
   customerReceptionMaterialItems,
   customerReceptions,
+  customerReturnItems,
+  customerReturnMaterialItems,
   materials,
   materialUnitConversions,
   productDimensions,
@@ -241,6 +243,70 @@ export class CustomerReceptionsService {
       }
     }
 
+    const receptionItemIds = reception.items.map((item) => item.id);
+    const returnedReceptionItemIds = new Set<string>();
+    if (receptionItemIds.length > 0) {
+      const returnedRows = await this.db
+        .select({ customerReceptionItemId: customerReturnItems.customerReceptionItemId })
+        .from(customerReturnItems)
+        .where(inArray(customerReturnItems.customerReceptionItemId, receptionItemIds));
+      for (const row of returnedRows) returnedReceptionItemIds.add(row.customerReceptionItemId);
+    }
+
+    const receptionMaterialItemIds = reception.materialItems.map((item) => item.id);
+    const returnedBaseByReceptionMaterialItemId = new Map<string, number>();
+    const conversionsByMaterial = new Map<string, UnitConversion[]>();
+    if (receptionMaterialItemIds.length > 0) {
+      const returnedMaterialRows = await this.db
+        .select({
+          customerReceptionMaterialItemId: customerReturnMaterialItems.customerReceptionMaterialItemId,
+          quantity: customerReturnMaterialItems.quantity,
+          unitOfMeasurementSelected: customerReturnMaterialItems.unitOfMeasurementSelected,
+          materialCode: contractItems.materialCode,
+          baseUnit: materials.unitOfMeasurement,
+        })
+        .from(customerReturnMaterialItems)
+        .innerJoin(
+          customerReceptionMaterialItems,
+          eq(customerReturnMaterialItems.customerReceptionMaterialItemId, customerReceptionMaterialItems.id),
+        )
+        .innerJoin(contractItems, eq(customerReceptionMaterialItems.contractItemId, contractItems.id))
+        .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+        .where(inArray(customerReturnMaterialItems.customerReceptionMaterialItemId, receptionMaterialItemIds));
+
+      const materialCodes = [
+        ...new Set(returnedMaterialRows.map((row) => row.materialCode).filter((code): code is string => Boolean(code))),
+      ];
+      if (materialCodes.length > 0) {
+        const conversionRows = await this.db.query.materialUnitConversions.findMany({
+          where: inArray(materialUnitConversions.materialCode, materialCodes),
+          columns: { materialCode: true, unit: true, conversionFactorToBase: true },
+        });
+        for (const row of conversionRows) {
+          const list = conversionsByMaterial.get(row.materialCode) ?? [];
+          list.push({
+            unit: row.unit as MaterialUnit,
+            conversionFactorToBase: Number(row.conversionFactorToBase),
+          });
+          conversionsByMaterial.set(row.materialCode, list);
+        }
+      }
+
+      for (const row of returnedMaterialRows) {
+        if (!row.materialCode) continue;
+        const factor = resolveConversionFactor(
+          row.unitOfMeasurementSelected as MaterialUnit,
+          row.baseUnit as MaterialUnit,
+          conversionsByMaterial.get(row.materialCode) ?? [],
+        );
+        returnedBaseByReceptionMaterialItemId.set(
+          row.customerReceptionMaterialItemId,
+          (returnedBaseByReceptionMaterialItemId.get(row.customerReceptionMaterialItemId) ?? 0) +
+            toBaseQuantity(Number(row.quantity), factor),
+        );
+      }
+    }
+
     const contractItemIds = reception.materialItems.map((item) => item.contractItemId);
     const materialLineByContractItemId = new Map<
       string,
@@ -322,6 +388,7 @@ export class CustomerReceptionsService {
           supplierSerialNumber: unit.supplierSerialNumber,
           product: unit.product,
           productDimension: unit.productDimension,
+          returned: returnedReceptionItemIds.has(item.id),
         };
       }),
       materialItems: reception.materialItems.map((item) => {
@@ -335,6 +402,12 @@ export class CustomerReceptionsService {
           );
         }
 
+        const returnedBase = returnedBaseByReceptionMaterialItemId.get(item.id) ?? 0;
+        const lineFactor = resolveConversionFactor(
+          item.unitOfMeasurementSelected as MaterialUnit,
+          line.material.unitOfMeasurement as MaterialUnit,
+          conversionsByMaterial.get(line.material.code) ?? [],
+        );
         return {
           id: item.id,
           quantity: toNumber(item.quantity),
@@ -343,6 +416,7 @@ export class CustomerReceptionsService {
           contractItemId: item.contractItemId,
           title: line.title,
           material: line.material,
+          quantityReturned: lineFactor === 0 ? returnedBase : returnedBase / lineFactor,
         };
       }),
     };
@@ -457,6 +531,8 @@ export class CustomerReceptionsService {
     const removedProductUnitIds = existing.items
       .map((item) => item.productUnitId)
       .filter((unitId) => !nextProductUnitIds.has(unitId));
+
+    await this.assertReceptionUpdateKeepsReturns(existing.id, existing.items, existing.materialItems, prepared);
 
     await this.db.transaction(async (tx) => {
       await tx
@@ -623,7 +699,10 @@ export class CustomerReceptionsService {
       }
     }
 
-    const occupiedConditions: SQL[] = [inArray(customerReceptionItems.productUnitId, productUnitIds)];
+    const occupiedConditions: SQL[] = [
+      inArray(customerReceptionItems.productUnitId, productUnitIds),
+      isNull(customerReturnItems.id),
+    ];
     if (excludeReceptionId) {
       occupiedConditions.push(ne(customerReceptionItems.customerReceptionId, excludeReceptionId));
     }
@@ -631,6 +710,7 @@ export class CustomerReceptionsService {
     const occupied = await this.db
       .select({ productUnitId: customerReceptionItems.productUnitId })
       .from(customerReceptionItems)
+      .leftJoin(customerReturnItems, eq(customerReturnItems.customerReceptionItemId, customerReceptionItems.id))
       .where(and(...occupiedConditions));
 
     if (occupied.length > 0) {
@@ -733,7 +813,7 @@ export class CustomerReceptionsService {
       }),
     );
 
-    const previouslyReceivedBase = await this.getPreviouslyReceivedBaseByContractItemId(
+    const previouslyReceivedBase = await this.getPreviouslyNetReceivedBaseByContractItemId(
       contractItemIds,
       excludeReceptionId,
     );
@@ -774,7 +854,7 @@ export class CustomerReceptionsService {
     }));
   }
 
-  private async getPreviouslyReceivedBaseByContractItemId(
+  private async getPreviouslyNetReceivedBaseByContractItemId(
     contractItemIds: string[],
     excludeReceptionId: string | null,
   ) {
@@ -799,7 +879,28 @@ export class CustomerReceptionsService {
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
       .where(and(...conditions));
 
-    const materialCodes = [...new Set(rows.map((row) => row.materialCode).filter(Boolean))] as string[];
+    const returnedRows = await this.db
+      .select({
+        contractItemId: customerReceptionMaterialItems.contractItemId,
+        quantity: customerReturnMaterialItems.quantity,
+        unitOfMeasurementSelected: customerReturnMaterialItems.unitOfMeasurementSelected,
+        materialCode: contractItems.materialCode,
+        baseUnit: materials.unitOfMeasurement,
+      })
+      .from(customerReturnMaterialItems)
+      .innerJoin(
+        customerReceptionMaterialItems,
+        eq(customerReturnMaterialItems.customerReceptionMaterialItemId, customerReceptionMaterialItems.id),
+      )
+      .innerJoin(contractItems, eq(customerReceptionMaterialItems.contractItemId, contractItems.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(inArray(customerReceptionMaterialItems.contractItemId, contractItemIds));
+
+    const materialCodes = [
+      ...new Set(
+        [...rows, ...returnedRows].map((row) => row.materialCode).filter((code): code is string => Boolean(code)),
+      ),
+    ];
     const conversionsByMaterial = new Map<string, UnitConversion[]>();
 
     if (materialCodes.length > 0) {
@@ -832,7 +933,144 @@ export class CustomerReceptionsService {
       );
     }
 
+    for (const row of returnedRows) {
+      if (!row.materialCode) continue;
+      const conversions = conversionsByMaterial.get(row.materialCode) ?? [];
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        row.baseUnit as MaterialUnit,
+        conversions,
+      );
+      receivedBase.set(
+        row.contractItemId,
+        (receivedBase.get(row.contractItemId) ?? 0) - toBaseQuantity(Number(row.quantity), factor),
+      );
+    }
+
     return receivedBase;
+  }
+
+  private async assertReceptionUpdateKeepsReturns(
+    receptionId: string,
+    existingItems: { id: string; productUnitId: string }[],
+    existingMaterialItems: {
+      id: string;
+      contractItemId: string;
+      quantity: string | number;
+      unitOfMeasurementSelected: MaterialUnit | string;
+    }[],
+    prepared: {
+      productItems: { productUnitId: string }[];
+      materialItems: { contractItemId: string; quantity: number; unitOfMeasurementSelected: MaterialUnit }[];
+    },
+  ) {
+    const nextUnitIds = new Set(prepared.productItems.map((item) => item.productUnitId));
+    const removedItemIds = existingItems.filter((item) => !nextUnitIds.has(item.productUnitId)).map((item) => item.id);
+    if (removedItemIds.length > 0) {
+      const returned = await this.db
+        .select({ id: customerReturnItems.customerReceptionItemId })
+        .from(customerReturnItems)
+        .where(inArray(customerReturnItems.customerReceptionItemId, removedItemIds));
+      if (returned.length > 0) {
+        throw new ConflictException(
+          translate(
+            'Cannot remove a product unit that has already been returned from this reception.',
+            'لا يمكن حذف وحدة منتج تم إرجاعها من سند الاستلام هذا.',
+          ),
+        );
+      }
+    }
+
+    const nextMaterialByLineId = new Map(prepared.materialItems.map((item) => [item.contractItemId, item]));
+    const receptionMaterialIds = existingMaterialItems.map((item) => item.id);
+    if (receptionMaterialIds.length === 0) return;
+
+    const returnedRows = await this.db
+      .select({
+        receptionMaterialItemId: customerReturnMaterialItems.customerReceptionMaterialItemId,
+        quantity: customerReturnMaterialItems.quantity,
+        unitOfMeasurementSelected: customerReturnMaterialItems.unitOfMeasurementSelected,
+        contractItemId: customerReceptionMaterialItems.contractItemId,
+        materialCode: contractItems.materialCode,
+        baseUnit: materials.unitOfMeasurement,
+      })
+      .from(customerReturnMaterialItems)
+      .innerJoin(
+        customerReceptionMaterialItems,
+        eq(customerReturnMaterialItems.customerReceptionMaterialItemId, customerReceptionMaterialItems.id),
+      )
+      .innerJoin(contractItems, eq(customerReceptionMaterialItems.contractItemId, contractItems.id))
+      .innerJoin(materials, eq(contractItems.materialCode, materials.code))
+      .where(inArray(customerReturnMaterialItems.customerReceptionMaterialItemId, receptionMaterialIds));
+
+    if (returnedRows.length === 0) return;
+
+    const materialCodes = [...new Set(returnedRows.map((row) => row.materialCode).filter(Boolean))] as string[];
+    const conversionsByMaterial = new Map<string, UnitConversion[]>();
+    if (materialCodes.length > 0) {
+      const conversionRows = await this.db.query.materialUnitConversions.findMany({
+        where: inArray(materialUnitConversions.materialCode, materialCodes),
+        columns: { materialCode: true, unit: true, conversionFactorToBase: true },
+      });
+      for (const row of conversionRows) {
+        const list = conversionsByMaterial.get(row.materialCode) ?? [];
+        list.push({
+          unit: row.unit as MaterialUnit,
+          conversionFactorToBase: Number(row.conversionFactorToBase),
+        });
+        conversionsByMaterial.set(row.materialCode, list);
+      }
+    }
+
+    const returnedBaseByReceptionItemId = new Map<string, number>();
+    for (const row of returnedRows) {
+      if (!row.materialCode) continue;
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        row.baseUnit as MaterialUnit,
+        conversionsByMaterial.get(row.materialCode) ?? [],
+      );
+      returnedBaseByReceptionItemId.set(
+        row.receptionMaterialItemId,
+        (returnedBaseByReceptionItemId.get(row.receptionMaterialItemId) ?? 0) +
+          toBaseQuantity(Number(row.quantity), factor),
+      );
+    }
+
+    for (const existing of existingMaterialItems) {
+      const returnedBase = returnedBaseByReceptionItemId.get(existing.id) ?? 0;
+      if (returnedBase <= QTY_EPSILON) continue;
+      const next = nextMaterialByLineId.get(existing.contractItemId);
+      if (!next) {
+        throw new ConflictException(
+          translate(
+            `Cannot remove material line ${existing.contractItemId} because quantity from this reception has been returned.`,
+            `لا يمكن حذف بند المادة ${existing.contractItemId} لأن كمية من سند الاستلام هذا قد أُرجعت.`,
+          ),
+        );
+      }
+      const materialCode = returnedRows.find((row) => row.receptionMaterialItemId === existing.id)?.materialCode;
+      const baseUnit = returnedRows.find((row) => row.receptionMaterialItemId === existing.id)?.baseUnit;
+      if (!materialCode || !baseUnit) continue;
+      const nextBase = toBaseQuantity(
+        next.quantity,
+        resolveConversionFactor(
+          next.unitOfMeasurementSelected,
+          baseUnit as MaterialUnit,
+          conversionsByMaterial.get(materialCode) ?? [],
+        ),
+      );
+      if (nextBase + QTY_EPSILON < returnedBase) {
+        throw new ConflictException(
+          translate(
+            `Cannot reduce material line ${existing.contractItemId} below the quantity already returned from this reception.`,
+            `لا يمكن تقليل بند المادة ${existing.contractItemId} إلى أقل من الكمية المرتجعة من سند الاستلام هذا.`,
+          ),
+        );
+      }
+    }
+
+    void receptionId;
   }
 
   private async replaceProductItems(
@@ -930,18 +1168,26 @@ export class CustomerReceptionsService {
     }
   }
 
-  // Cache the reception date on units; skip rows already up to date, keep cancelled units untouched on clear
+  // Cache the reception date on units that still have this voucher as their open handover
   private async syncCustomerReceivedAt(tx: Tx, setUnitIds: string[], clearUnitIds: string[], receivedAt: Date) {
     if (setUnitIds.length > 0) {
-      await tx
-        .update(productUnits)
-        .set({ customerReceivedAt: receivedAt })
-        .where(
-          and(
-            inArray(productUnits.id, setUnitIds),
-            or(isNull(productUnits.customerReceivedAt), ne(productUnits.customerReceivedAt, receivedAt)),
-          ),
-        );
+      const openRows = await tx
+        .select({ productUnitId: customerReceptionItems.productUnitId })
+        .from(customerReceptionItems)
+        .leftJoin(customerReturnItems, eq(customerReturnItems.customerReceptionItemId, customerReceptionItems.id))
+        .where(and(inArray(customerReceptionItems.productUnitId, setUnitIds), isNull(customerReturnItems.id)));
+      const openUnitIds = [...new Set(openRows.map((row) => row.productUnitId))];
+      if (openUnitIds.length > 0) {
+        await tx
+          .update(productUnits)
+          .set({ customerReceivedAt: receivedAt })
+          .where(
+            and(
+              inArray(productUnits.id, openUnitIds),
+              or(isNull(productUnits.customerReceivedAt), ne(productUnits.customerReceivedAt, receivedAt)),
+            ),
+          );
+      }
     }
 
     if (clearUnitIds.length > 0) {

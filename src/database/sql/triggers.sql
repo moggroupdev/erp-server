@@ -358,6 +358,26 @@ FOR EACH ROW EXECUTE PROCEDURE generate_customer_receptions_code();
 
 -- ---------------------------------------------------------------------------
 
+-- CUSTOMER RETURNS: RET
+CREATE SEQUENCE IF NOT EXISTS customer_returns_code_seq START 1 INCREMENT 1;
+
+CREATE OR REPLACE FUNCTION generate_customer_returns_code()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.code IS NULL THEN
+    NEW.code := 'RET-' || LPAD(nextval('customer_returns_code_seq')::text, 8, '0');
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS customer_returns_generate_code ON customer_returns;
+CREATE TRIGGER customer_returns_generate_code
+BEFORE INSERT ON customer_returns
+FOR EACH ROW EXECUTE PROCEDURE generate_customer_returns_code();
+
+-- ---------------------------------------------------------------------------
+
 -- SERVICE AGREEMENTS: SVC
 CREATE SEQUENCE IF NOT EXISTS service_agreements_code_seq START 1 INCREMENT 1;
 
@@ -695,6 +715,16 @@ BEGIN
       parent_record_id := p_row->>'customer_reception_id';
       root_table_name := 'customer_receptions';
       root_record_id := parent_record_id;
+    WHEN 'customer_return_items' THEN
+      parent_table_name := 'customer_returns';
+      parent_record_id := p_row->>'customer_return_id';
+      root_table_name := 'customer_returns';
+      root_record_id := parent_record_id;
+    WHEN 'customer_return_material_items' THEN
+      parent_table_name := 'customer_returns';
+      parent_record_id := p_row->>'customer_return_id';
+      root_table_name := 'customer_returns';
+      root_record_id := parent_record_id;
 
     -- Requests for quotation
     WHEN 'request_for_quotation_items' THEN
@@ -912,7 +942,7 @@ BEGIN
       -- Top-level docs / unmapped reference: self-root for known documents only
       IF p_table IN (
         'users', 'customers', 'suppliers', 'products', 'materials',
-        'inquiries', 'contracts', 'trips', 'customer_receptions',
+        'inquiries', 'contracts', 'trips', 'customer_receptions', 'customer_returns',
         'material_purchase_requisitions', 'material_purchase_orders',
         'request_for_quotations',
         'product_purchase_orders', 'outsourcing_orders',

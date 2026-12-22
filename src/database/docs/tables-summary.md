@@ -85,6 +85,9 @@ Auto-generated on `INSERT` when `code` is null (see [`triggers.sql`](../sql/trig
 | customer_receptions                               | uuid        | REC   | NO                                                     | YES       | YES (NOT NULL)                 |
 | customer_reception_items                          | uuid        | —     | NO                                                     | NO        | NO                             |
 | customer_reception_material_items                 | uuid        | —     | NO                                                     | NO        | NO                             |
+| customer_returns                                  | uuid        | RET   | NO                                                     | YES       | YES (NOT NULL)                 |
+| customer_return_items                             | uuid        | —     | NO                                                     | NO        | NO                             |
+| customer_return_material_items                    | uuid        | —     | NO                                                     | NO        | NO                             |
 | service_agreements                                | uuid        | SVC   | NO                                                     | YES       | YES (NOT NULL)                 |
 | maintenance_orders                                | uuid        | MNT   | cancelledAt field                                      | YES       | YES (NOT NULL)                 |
 | maintenance_order_items                           | uuid        | —     | NO                                                     | NO        | NO                             |

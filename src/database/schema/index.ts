@@ -26,6 +26,7 @@ export * from './trips';
 export * from './deliveries';
 export * from './installations';
 export * from './customer-receptions';
+export * from './customer-returns';
 export * from './service-agreements';
 export * from './maintenance-orders';
 export * from './login-history';

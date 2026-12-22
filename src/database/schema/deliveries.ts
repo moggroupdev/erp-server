@@ -54,13 +54,15 @@ export const deliveryItems = pgTable(
     deliveryId: uuid('delivery_id')
       .notNull()
       .references(() => deliveries.id),
-    productUnitId: uuid('product_unit_id') // @APP_CHECKED - Must belong to parent delivery's contract_id
+    productUnitId: uuid('product_unit_id') // @APP_CHECKED - Must belong to parent delivery's contract_id; at most one open delivery after a customer return clears delivered_at
       .notNull()
-      .unique()
       .references(() => productUnits.id),
     notes: text('notes'),
   },
-  (table) => [index('delivery_items_delivery_id_idx').on(table.deliveryId)],
+  (table) => [
+    index('delivery_items_delivery_id_idx').on(table.deliveryId),
+    index('delivery_items_product_unit_id_idx').on(table.productUnitId),
+  ],
 );
 
 // Material quantities shipped on a delivery. Quantity is in unit_of_measurement_selected on this row.

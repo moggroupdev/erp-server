@@ -6,6 +6,7 @@ import {
   contracts,
   customerReceptionItems,
   customerReceptionMaterialItems,
+  customerReturnMaterialItems,
   customers,
   deliveryItems,
   deliveryMaterialItems,
@@ -1702,13 +1703,28 @@ export class ContractsService {
     const receptionItems = await this.db.query.customerReceptionMaterialItems.findMany({
       where: inArray(customerReceptionMaterialItems.contractItemId, contractItemIds),
       columns: {
+        id: true,
         contractItemId: true,
         unitOfMeasurementSelected: true,
         quantity: true,
       },
     });
 
+    const receptionItemIds = receptionItems.map((row) => row.id);
+    const returnItems =
+      receptionItemIds.length === 0
+        ? []
+        : await this.db
+            .select({
+              customerReceptionMaterialItemId: customerReturnMaterialItems.customerReceptionMaterialItemId,
+              quantity: customerReturnMaterialItems.quantity,
+              unitOfMeasurementSelected: customerReturnMaterialItems.unitOfMeasurementSelected,
+            })
+            .from(customerReturnMaterialItems)
+            .where(inArray(customerReturnMaterialItems.customerReceptionMaterialItemId, receptionItemIds));
+
     const itemById = new Map(materialItems.map((item) => [item.id, item]));
+    const receptionItemById = new Map(receptionItems.map((row) => [row.id, row]));
     const receivedBaseById = new Map<string, number>();
 
     for (const row of receptionItems) {
@@ -1726,6 +1742,23 @@ export class ContractsService {
       );
     }
 
+    for (const row of returnItems) {
+      const receptionItem = receptionItemById.get(row.customerReceptionMaterialItemId);
+      if (!receptionItem) continue;
+      const item = itemById.get(receptionItem.contractItemId);
+      if (!item) continue;
+
+      const factor = resolveConversionFactor(
+        row.unitOfMeasurementSelected as MaterialUnit,
+        item.material.unitOfMeasurement,
+        item.material.unitConversions,
+      );
+      receivedBaseById.set(
+        receptionItem.contractItemId,
+        (receivedBaseById.get(receptionItem.contractItemId) ?? 0) - toBaseQuantity(Number(row.quantity), factor),
+      );
+    }
+
     for (const item of materialItems) {
       const lineFactor = resolveConversionFactor(
         item.unitOfMeasurementSelected,
@@ -1733,7 +1766,7 @@ export class ContractsService {
         item.material.unitConversions,
       );
       const orderedBase = toBaseQuantity(Number(item.quantity), lineFactor);
-      const receivedBase = receivedBaseById.get(item.id) ?? 0;
+      const receivedBase = Math.max(0, receivedBaseById.get(item.id) ?? 0);
       const remainingBase = Math.max(0, orderedBase - receivedBase);
 
       progress.set(item.id, {
