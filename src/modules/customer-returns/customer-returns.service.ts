@@ -114,7 +114,7 @@ export class CustomerReturnsService {
           throw new NotFoundException(
             translate(
               `Contract on customer return ${String(row.code ?? row.id)} is missing.`,
-              `مراجعة العقد في سند المرتجع ${String(row.code ?? row.id)} غير موجودة.`,
+              `مراجعة العقد في سند الارتجاع ${String(row.code ?? row.id)} غير موجودة.`,
             ),
           );
         }
@@ -293,7 +293,7 @@ export class CustomerReturnsService {
 
     if (!customerReturn) {
       throw new NotFoundException(
-        translate(`Customer return with ID ${id} does not exist.`, `لا يوجد مرتجع عميل بالمعرف ${id}.`),
+        translate(`Customer return with ID ${id} does not exist.`, `لا يوجد ارتجاع عميل بالمعرف ${id}.`),
       );
     }
 
@@ -452,7 +452,7 @@ export class CustomerReturnsService {
           throw new NotFoundException(
             translate(
               `Reception line ${item.customerReceptionItemId} on return ${customerReturn.code} is missing.`,
-              `بند الاستلام ${item.customerReceptionItemId} في المرتجع ${customerReturn.code} غير موجود.`,
+              `بند الاستلام ${item.customerReceptionItemId} في الارتجاع ${customerReturn.code} غير موجود.`,
             ),
           );
         }
@@ -477,7 +477,7 @@ export class CustomerReturnsService {
           throw new NotFoundException(
             translate(
               `Reception material line ${item.customerReceptionMaterialItemId} on return ${customerReturn.code} is missing.`,
-              `بند مادة الاستلام ${item.customerReceptionMaterialItemId} في المرتجع ${customerReturn.code} غير موجود.`,
+              `بند مادة الاستلام ${item.customerReceptionMaterialItemId} في الارتجاع ${customerReturn.code} غير موجود.`,
             ),
           );
         }
@@ -591,7 +591,7 @@ export class CustomerReturnsService {
 
     if (!existing) {
       throw new NotFoundException(
-        translate(`Customer return with ID ${id} does not exist.`, `لا يوجد مرتجع عميل بالمعرف ${id}.`),
+        translate(`Customer return with ID ${id} does not exist.`, `لا يوجد ارتجاع عميل بالمعرف ${id}.`),
       );
     }
 
@@ -653,7 +653,7 @@ export class CustomerReturnsService {
       throw new BadRequestException(
         translate(
           'A return voucher must include at least one product unit or material quantity.',
-          'يجب أن يتضمن سند المرتجع وحدة منتج واحدة أو كمية مادة واحدة على الأقل.',
+          'يجب أن يتضمن سند الارتجاع وحدة منتج واحدة أو كمية مادة واحدة على الأقل.',
         ),
       );
     }
@@ -672,7 +672,7 @@ export class CustomerReturnsService {
       throw new BadRequestException(
         translate(
           'Duplicate reception material lines are not allowed on the same return.',
-          'لا يُسمح بتكرار بنود مواد الاستلام على نفس سند المرتجع.',
+          'لا يُسمح بتكرار بنود مواد الاستلام على نفس سند الارتجاع.',
         ),
       );
     }
@@ -773,7 +773,7 @@ export class CustomerReturnsService {
         throw new BadRequestException(
           translate(
             'Return date cannot be before the parent reception date.',
-            'تاريخ المرتجع لا يمكن أن يسبق تاريخ سند الاستلام الأصلي.',
+            'تاريخ الارتجاع لا يمكن أن يسبق تاريخ سند الاستلام الأصلي.',
           ),
         );
       }
@@ -875,7 +875,7 @@ export class CustomerReturnsService {
         throw new BadRequestException(
           translate(
             'Return date cannot be before the parent reception date.',
-            'تاريخ المرتجع لا يمكن أن يسبق تاريخ سند الاستلام الأصلي.',
+            'تاريخ الارتجاع لا يمكن أن يسبق تاريخ سند الاستلام الأصلي.',
           ),
         );
       }
@@ -971,7 +971,7 @@ export class CustomerReturnsService {
           throw new ConflictException(
             translate(
               `Cannot remove return of reception line ${row.receptionItemId} because the unit was received again.`,
-              `لا يمكن حذف مرتجع بند الاستلام ${row.receptionItemId} لأن الوحدة استُلمت مرة أخرى.`,
+              `لا يمكن حذف ارتجاع بند الاستلام ${row.receptionItemId} لأن الوحدة استُلمت مرة أخرى.`,
             ),
           );
         }
@@ -1046,7 +1046,7 @@ export class CustomerReturnsService {
         throw new ConflictException(
           translate(
             `Cannot reduce this return because later receptions would exceed the contract quantity on line ${line.id}.`,
-            `لا يمكن تقليل هذا المرتجع لأن استلامات لاحقة ستتجاوز كمية العقد في البند ${line.id}.`,
+            `لا يمكن تقليل هذا الارتجاع لأن استلامات لاحقة ستتجاوز كمية العقد في البند ${line.id}.`,
           ),
         );
       }
