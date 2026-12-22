@@ -20,6 +20,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
 import { CustomerReceptionsModule } from './modules/customer-receptions/customer-receptions.module';
+import { CustomerReturnsModule } from './modules/customer-returns/customer-returns.module';
 import { ProductUnitsModule } from './modules/product-units/product-units.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { MaterialsModule } from './modules/materials/materials.module';
@@ -50,6 +51,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     CustomersModule,
     ContractsModule,
     CustomerReceptionsModule,
+    CustomerReturnsModule,
     ProductUnitsModule,
     CategoriesModule,
     MaterialsModule,

@@ -5,6 +5,8 @@ import {
   contracts,
   customerReceptionItems,
   customerReceptionMaterialItems,
+  customerReturnItems,
+  customerReturnMaterialItems,
   customers,
   materialCategoryMains,
   materialCategorySubs,
@@ -217,7 +219,16 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
   const materialLineIds = lines.filter((line) => line.kind !== 'product').map((line) => line.id);
   const materialCodes = [...new Set(lines.map((line) => line.materialCode).filter((code): code is string => Boolean(code)))];
 
-  const [receivedProductRows, receptionMaterialRows, conversionRows] = await Promise.all([
+  type ReceivedProductRow = { contractItemId: string; receivedCount: number };
+  type ReceptionMaterialRow = {
+    id: string;
+    contractItemId: string;
+    quantity: string;
+    unitOfMeasurementSelected: MaterialUnit;
+  };
+  type ConversionRow = { materialCode: string; unit: MaterialUnit; conversionFactorToBase: string };
+
+  const [receivedProductRows, receptionMaterialRows, conversionRows] = (await Promise.all([
     productLineIds.length === 0
       ? Promise.resolve([] as { contractItemId: string; receivedCount: number }[])
       : db
@@ -227,11 +238,13 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
           })
           .from(customerReceptionItems)
           .innerJoin(productUnits, eq(customerReceptionItems.productUnitId, productUnits.id))
-          .where(inArray(productUnits.contractItemId, productLineIds))
+          .leftJoin(customerReturnItems, eq(customerReturnItems.customerReceptionItemId, customerReceptionItems.id))
+          .where(and(inArray(productUnits.contractItemId, productLineIds), isNull(customerReturnItems.id)))
           .groupBy(productUnits.contractItemId),
     materialLineIds.length === 0
       ? Promise.resolve(
           [] as {
+            id: string;
             contractItemId: string;
             quantity: string;
             unitOfMeasurementSelected: MaterialUnit;
@@ -239,6 +252,7 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
         )
       : db
           .select({
+            id: customerReceptionMaterialItems.id,
             contractItemId: customerReceptionMaterialItems.contractItemId,
             quantity: customerReceptionMaterialItems.quantity,
             unitOfMeasurementSelected: customerReceptionMaterialItems.unitOfMeasurementSelected,
@@ -255,7 +269,20 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
           })
           .from(materialUnitConversions)
           .where(inArray(materialUnitConversions.materialCode, materialCodes)),
-  ]);
+  ])) as [ReceivedProductRow[], ReceptionMaterialRow[], ConversionRow[]];
+
+  const receptionMaterialIds = receptionMaterialRows.map((row) => row.id);
+  const returnMaterialRows =
+    receptionMaterialIds.length === 0
+      ? []
+      : await db
+          .select({
+            customerReceptionMaterialItemId: customerReturnMaterialItems.customerReceptionMaterialItemId,
+            quantity: customerReturnMaterialItems.quantity,
+            unitOfMeasurementSelected: customerReturnMaterialItems.unitOfMeasurementSelected,
+          })
+          .from(customerReturnMaterialItems)
+          .where(inArray(customerReturnMaterialItems.customerReceptionMaterialItemId, receptionMaterialIds));
 
   const receivedByLineId = new Map<string, number>();
   for (const row of receivedProductRows) {
@@ -270,6 +297,7 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
   }
 
   const lineById = new Map(lines.map((line) => [line.id, line]));
+  const receptionMaterialById = new Map(receptionMaterialRows.map((row) => [row.id, row]));
   const receivedBaseByLineId = new Map<string, number>();
   for (const row of receptionMaterialRows) {
     const line = lineById.get(row.contractItemId);
@@ -285,10 +313,26 @@ export async function getSalesContractReceptionsReport(db: DrizzleDB, contractsW
     );
   }
 
+  for (const row of returnMaterialRows) {
+    const receptionRow = receptionMaterialById.get(row.customerReceptionMaterialItemId);
+    if (!receptionRow) continue;
+    const line = lineById.get(receptionRow.contractItemId);
+    if (!line?.baseUnit) continue;
+    const factor = resolveConversionFactor(
+      row.unitOfMeasurementSelected,
+      line.baseUnit,
+      conversionsByCode.get(line.materialCode ?? '') ?? [],
+    );
+    receivedBaseByLineId.set(
+      receptionRow.contractItemId,
+      (receivedBaseByLineId.get(receptionRow.contractItemId) ?? 0) - toBaseQuantity(Number(row.quantity), factor),
+    );
+  }
+
   for (const line of lines) {
     if (line.kind === 'product' || !line.baseUnit) continue;
     const lineFactor = resolveConversionFactor(line.unit, line.baseUnit, conversionsByCode.get(line.materialCode ?? '') ?? []);
-    const receivedBase = receivedBaseByLineId.get(line.id) ?? 0;
+    const receivedBase = Math.max(0, receivedBaseByLineId.get(line.id) ?? 0);
     receivedByLineId.set(line.id, lineFactor === 0 ? receivedBase : receivedBase / lineFactor);
   }
 

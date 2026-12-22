@@ -2,6 +2,7 @@ import { relations, sql } from 'drizzle-orm';
 import { pgTable, uuid, text, timestamp, index, foreignKey, unique, check } from 'drizzle-orm/pg-core';
 import { createdAt, materialUnitEnum, numeric, positiveQuantityCheck } from './common';
 import { contracts, contractItems } from './contracts';
+import { customerReturnItems, customerReturnMaterialItems } from './customer-returns';
 import { deliveries } from './deliveries';
 import { installations } from './installations';
 import { productUnits } from './product-units';
@@ -47,13 +48,15 @@ export const customerReceptionItems = pgTable(
     customerReceptionId: uuid('customer_reception_id')
       .notNull()
       .references(() => customerReceptions.id),
-    productUnitId: uuid('product_unit_id')
+    productUnitId: uuid('product_unit_id') // @APP_CHECKED - At most one open handover: a unit may appear on a later reception only after the previous reception line is returned
       .notNull()
-      .unique()
       .references(() => productUnits.id),
     notes: text('notes'),
   },
-  (table) => [index('customer_reception_items_reception_id_idx').on(table.customerReceptionId)],
+  (table) => [
+    index('customer_reception_items_reception_id_idx').on(table.customerReceptionId),
+    index('customer_reception_items_product_unit_id_idx').on(table.productUnitId),
+  ],
 );
 
 // Material quantities acknowledged on a customer reception. Quantity is in unit_of_measurement_selected on this row.
@@ -118,9 +121,13 @@ export const customerReceptionItemsRelations = relations(customerReceptionItems,
     fields: [customerReceptionItems.productUnitId],
     references: [productUnits.id],
   }),
+  customerReturnItem: one(customerReturnItems, {
+    fields: [customerReceptionItems.id],
+    references: [customerReturnItems.customerReceptionItemId],
+  }),
 }));
 
-export const customerReceptionMaterialItemsRelations = relations(customerReceptionMaterialItems, ({ one }) => ({
+export const customerReceptionMaterialItemsRelations = relations(customerReceptionMaterialItems, ({ one, many }) => ({
   customerReception: one(customerReceptions, {
     fields: [customerReceptionMaterialItems.customerReceptionId],
     references: [customerReceptions.id],
@@ -129,4 +136,5 @@ export const customerReceptionMaterialItemsRelations = relations(customerRecepti
     fields: [customerReceptionMaterialItems.contractItemId],
     references: [contractItems.id],
   }),
+  customerReturnMaterialItems: many(customerReturnMaterialItems),
 }));

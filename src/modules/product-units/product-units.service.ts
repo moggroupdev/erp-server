@@ -74,10 +74,11 @@ type UnitRow = {
       customer: { id: string; code: string; name: string; phone?: string | null };
     };
   };
-  customerReceptionItem?: {
+  customerReceptionItems?: {
     notes: string | null;
-    customerReception: { id: string; code: string; legacyNumber: number | null; receivedAt: Date };
-  } | null;
+    customerReception: { id: string; code: string; legacyNumber: string | null; receivedAt: Date };
+    customerReturnItem?: { id: string } | null;
+  }[];
 };
 
 function toNullableNumber(value: string | number | null | undefined): number | null {
@@ -140,10 +141,11 @@ export class ProductUnitsService {
             },
           },
         },
-        customerReceptionItem: {
+        customerReceptionItems: {
           columns: { notes: true },
           with: {
             customerReception: { columns: { id: true, code: true, legacyNumber: true, receivedAt: true } },
+            customerReturnItem: { columns: { id: true } },
           },
         },
       },
@@ -193,10 +195,11 @@ export class ProductUnitsService {
             },
           },
         },
-        customerReceptionItem: {
+        customerReceptionItems: {
           columns: { notes: true },
           with: {
             customerReception: { columns: { id: true, code: true, legacyNumber: true, receivedAt: true } },
+            customerReturnItem: { columns: { id: true } },
           },
         },
       },
@@ -303,10 +306,11 @@ export class ProductUnitsService {
   }
 
   private toResponse(row: UnitRow) {
-    const { contractItem, customerReceptionItem, ...unit } = row;
+    const { contractItem, customerReceptionItems, ...unit } = row;
     const { customer, ...contract } = contractItem.contract;
     const dimension = contractItem.productDimension;
-    const reception = customerReceptionItem?.customerReception ?? null;
+    const openReceptionItem = (customerReceptionItems ?? []).find((item) => !item.customerReturnItem) ?? null;
+    const reception = openReceptionItem?.customerReception ?? null;
 
     return {
       ...unit,
@@ -344,7 +348,7 @@ export class ProductUnitsService {
             code: reception.code,
             legacyNumber: reception.legacyNumber,
             receivedAt: reception.receivedAt,
-            notes: customerReceptionItem?.notes ?? null,
+            notes: openReceptionItem?.notes ?? null,
           }
         : null,
     };

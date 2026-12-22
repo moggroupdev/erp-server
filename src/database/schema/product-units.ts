@@ -22,7 +22,7 @@ export const productUnits = pgTable(
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
     deliveredAt: timestamp('delivered_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from deliveries.completed_at via delivery_items
     installedAt: timestamp('installed_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from installations.completed_at via installation_items
-    customerReceivedAt: timestamp('customer_received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from customer_receptions.received_at via customer_reception_items
+    customerReceivedAt: timestamp('customer_received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from the open customer_receptions.received_at via customer_reception_items; cleared on customer return
     warrantyStartedAt: timestamp('warranty_started_at', { withTimezone: true }), // Warranty start; independent of customer receptions
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the unit is dropped on quantity decrease, on native line cancel/replace, or when a contract review cancel requests unit cancel; not implied by parent-line cancel alone
     notes: text('notes'),
@@ -57,18 +57,9 @@ export const productUnitsRelations = relations(productUnits, ({ one, many }) => 
     references: [contractItems.id],
   }),
   productionPlanItems: many(productionPlanItems),
-  deliveryItem: one(deliveryItems, {
-    fields: [productUnits.id],
-    references: [deliveryItems.productUnitId],
-  }),
-  installationItem: one(installationItems, {
-    fields: [productUnits.id],
-    references: [installationItems.productUnitId],
-  }),
-  customerReceptionItem: one(customerReceptionItems, {
-    fields: [productUnits.id],
-    references: [customerReceptionItems.productUnitId],
-  }),
+  deliveryItems: many(deliveryItems),
+  installationItems: many(installationItems),
+  customerReceptionItems: many(customerReceptionItems),
   purchaseReceiptItem: one(productPurchaseReceiptItems, {
     fields: [productUnits.id],
     references: [productPurchaseReceiptItems.productUnitId],

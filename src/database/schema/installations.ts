@@ -54,13 +54,15 @@ export const installationItems = pgTable(
     installationId: uuid('installation_id')
       .notNull()
       .references(() => installations.id),
-    productUnitId: uuid('product_unit_id') // @APP_CHECKED - Must belong to parent installation's contract_id
+    productUnitId: uuid('product_unit_id') // @APP_CHECKED - Must belong to parent installation's contract_id; at most one open installation after a customer return clears installed_at
       .notNull()
-      .unique()
       .references(() => productUnits.id),
     notes: text('notes'),
   },
-  (table) => [index('installation_items_installation_id_idx').on(table.installationId)],
+  (table) => [
+    index('installation_items_installation_id_idx').on(table.installationId),
+    index('installation_items_product_unit_id_idx').on(table.productUnitId),
+  ],
 );
 
 // ============================== RELATIONS ==============================

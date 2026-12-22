@@ -19,7 +19,7 @@ row under it (subcategories, products, dimensions, BOM lines, production
 routes, sales lines, serial units, and unit-linked child lines).
 
 Parent documents (inquiries, previews, offers, contracts, deliveries,
-installations, receptions, production plans, product purchase orders,
+installations, receptions, returns, production plans, product purchase orders,
 maintenance orders) are listed and KEPT. Inventory transaction rows stay;
 production_plan_item_id is set to null when it pointed at a deleted plan
 line. Materials, stock quantities, and audit_logs are not deleted.
@@ -78,6 +78,7 @@ type Scope = {
     deliveries: CodedDoc[];
     installations: CodedDoc[];
     receptions: CodedDoc[];
+    returns: CodedDoc[];
     productionPlans: CodedDoc[];
     productPurchaseOrders: CodedDoc[];
     maintenanceOrders: CodedDoc[];
@@ -374,11 +375,22 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
         : 0,
     ]);
 
-  const [deliveryItemCount, installationItemCount, receptionItemCount, maintenanceItemCount, requisitionLinkCount] =
+  const receptionItemIds =
+    unitIds.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: schema.customerReceptionItems.id })
+            .from(schema.customerReceptionItems)
+            .where(inArray(schema.customerReceptionItems.productUnitId, unitIds))
+        ).map((row) => row.id);
+
+  const [deliveryItemCount, installationItemCount, receptionItemCount, returnItemCount, maintenanceItemCount, requisitionLinkCount] =
     await Promise.all([
       countIn(db, schema.deliveryItems, schema.deliveryItems.productUnitId, unitIds),
       countIn(db, schema.installationItems, schema.installationItems.productUnitId, unitIds),
       countIn(db, schema.customerReceptionItems, schema.customerReceptionItems.productUnitId, unitIds),
+      countIn(db, schema.customerReturnItems, schema.customerReturnItems.customerReceptionItemId, receptionItemIds),
       countIn(db, schema.maintenanceOrderItems, schema.maintenanceOrderItems.productUnitId, unitIds),
       countIn(
         db,
@@ -527,6 +539,25 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
             .groupBy(schema.customerReceptions.id, schema.customerReceptions.code),
         );
 
+  const returns =
+    unitIds.length === 0
+      ? []
+      : await loadCodedDocs(
+          db
+            .select({ id: schema.customerReturns.id, code: schema.customerReturns.code })
+            .from(schema.customerReturnItems)
+            .innerJoin(
+              schema.customerReceptionItems,
+              eq(schema.customerReturnItems.customerReceptionItemId, schema.customerReceptionItems.id),
+            )
+            .innerJoin(
+              schema.customerReturns,
+              eq(schema.customerReturnItems.customerReturnId, schema.customerReturns.id),
+            )
+            .where(inArray(schema.customerReceptionItems.productUnitId, unitIds))
+            .groupBy(schema.customerReturns.id, schema.customerReturns.code),
+        );
+
   const productionPlans =
     unitIds.length === 0
       ? []
@@ -579,6 +610,7 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
     { name: 'delivery_items', count: deliveryItemCount },
     { name: 'installation_items', count: installationItemCount },
     { name: 'customer_reception_items', count: receptionItemCount },
+    { name: 'customer_return_items', count: returnItemCount },
     { name: 'maintenance_order_items', count: maintenanceItemCount },
     { name: 'product_purchase_receipt_items', count: receiptItemCount },
     { name: 'product_purchase_order_items', count: ppoItemIds.length },
@@ -618,6 +650,7 @@ async function loadScope(db: Client, mainId: string): Promise<Scope> {
       deliveries,
       installations,
       receptions,
+      returns,
       productionPlans,
       productPurchaseOrders,
       maintenanceOrders,
@@ -666,6 +699,10 @@ function printScope(scope: Scope, databaseUrl: string, dryRun: boolean): void {
   printCapped(
     '  Customer receptions',
     scope.documents.receptions.map((row) => row.code),
+  );
+  printCapped(
+    '  Customer returns',
+    scope.documents.returns.map((row) => row.code),
   );
   printCapped(
     '  Production plans',
@@ -765,6 +802,22 @@ async function deleteCategory(tx: Tx, scope: Scope): Promise<string[]> {
     schema.installationItems.productUnitId,
     scope.unitIds,
     'installation_items',
+  );
+  const receptionItemIds =
+    scope.unitIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({ id: schema.customerReceptionItems.id })
+            .from(schema.customerReceptionItems)
+            .where(inArray(schema.customerReceptionItems.productUnitId, scope.unitIds))
+        ).map((row) => row.id);
+  await deleteIn(
+    tx,
+    schema.customerReturnItems,
+    schema.customerReturnItems.customerReceptionItemId,
+    receptionItemIds,
+    'customer_return_items',
   );
   await deleteIn(
     tx,
