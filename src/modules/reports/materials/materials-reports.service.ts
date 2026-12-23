@@ -1,20 +1,32 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import {
+  contracts,
   customers,
+  inventoryTransactionItems,
+  inventoryTransactions,
   legacyIssuePermitItems,
   legacyIssuePermits,
+  maintenanceOrders,
   materialCategoryMains,
   materialCategorySubs,
+  materialPurchaseOrders,
+  materialPurchaseReceipts,
   materials,
   materialUnitConversions,
+  outsourcingOrders,
+  outsourcingReceipts,
+  productionPlanItems,
+  productionPlans,
+  suppliers,
   users,
 } from 'src/database/schema';
 import type { MaterialUnitConversionSummary } from 'src/utils/extras/material-unit-conversions-extra';
 import { getKnownConversionFactorToBase, resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import {
+  INVENTORY_TRANSACTION_TYPES,
   LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_TYPES,
@@ -27,6 +39,78 @@ import type { MaterialUnit } from 'src/utils/types';
 const STOCK_STATUS_VALUES = ['out_of_stock', 'low_stock', 'in_stock'] as const;
 
 type StockStatus = (typeof STOCK_STATUS_VALUES)[number];
+
+type InventoryTransactionType = (typeof INVENTORY_TRANSACTION_TYPES)[keyof typeof INVENTORY_TRANSACTION_TYPES];
+
+const INVENTORY_SOURCE_KINDS = {
+  MATERIAL_PURCHASE_RECEIPT: 'material_purchase_receipt',
+  OUTSOURCING_RECEIPT: 'outsourcing_receipt',
+  OUTSOURCING_ORDER: 'outsourcing_order',
+  MAINTENANCE_ORDER: 'maintenance_order',
+  PRODUCTION_PLAN: 'production_plan',
+  CONTRACT: 'contract',
+  LEGACY_ISSUE_PERMIT: 'legacy_issue_permit',
+} as const;
+
+type InventorySourceKind = (typeof INVENTORY_SOURCE_KINDS)[keyof typeof INVENTORY_SOURCE_KINDS];
+
+type InventorySourceOrder = {
+  id: string;
+  code: string;
+  supplierName: string | null;
+  invoiceNumbers: string[];
+};
+
+type InventorySource = {
+  kind: InventorySourceKind;
+  id: string;
+  code: string | null;
+  /** Linked purchase / outsourcing order, with its supplier and supplier invoices. */
+  order: InventorySourceOrder | null;
+  /** Set only on legacy issue permit lines (legacy stock card). */
+  legacyIssuePermit?: LegacyIssuePermitSource;
+};
+
+type LegacyIssuePermitSource = {
+  issuePermitNumber: string;
+  isSst: boolean;
+  permitType: (typeof LEGACY_ISSUE_PERMIT_TYPE_VALUES)[number];
+  issueOrderNumber: string | null;
+  contractNumber: string | null;
+  maintenanceOrderNumber: string | null;
+  maintenanceOrderType: (typeof LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES)[number] | null;
+  productionSubDepartment: (typeof PRODUCTION_SUB_DEPARTMENT_VALUES)[number] | null;
+  customerName: string | null;
+  hasMultipleCustomers: boolean;
+};
+
+type StockCardEntry = {
+  itemId: string;
+  transactionId: string;
+  transactionCode: string;
+  legacyNumber: string | null;
+  transactionType: InventoryTransactionType;
+  date: Date;
+  notes: string | null;
+  source: InventorySource | null;
+  unitOfMeasurementSelected: MaterialUnit;
+  quantity: number;
+  signedQuantity: number | null;
+  runningBalance: number;
+};
+
+/** A stock card line before the running balance is applied; legacy permit lines may lack a unit or quantity. */
+type StockCardLine = Omit<StockCardEntry, 'signedQuantity' | 'runningBalance' | 'unitOfMeasurementSelected' | 'quantity'> & {
+  unitOfMeasurementSelected: MaterialUnit | null;
+  quantity: number | null;
+};
+
+function toInvoiceNumbers(value: (string | null)[] | null | undefined): string[] {
+  return (value ?? []).filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+}
+
+/** Rounding noise from repeated unit conversions should not flip a zero balance. */
+const QUANTITY_EPSILON = 1e-9;
 
 const TOP_MATERIALS_LIMIT = 10;
 const LOW_STOCK_LIMIT = 20;
@@ -121,6 +205,500 @@ export class MaterialsReportsService {
       topMaterialsByQuantity,
       lowStockMaterials,
     };
+  }
+
+  /** Live on-hand stock per active material: openingQuantity + receipts - issues + returns, in base units. */
+  public async getCurrentQuantities() {
+    return this.buildCurrentQuantities({ includeLegacyIssuePermits: false });
+  }
+
+  /** Same as `getCurrentQuantities`, with non-cancelled legacy issue permit lines counted as additional issues. */
+  public async getCurrentQuantitiesLegacy() {
+    return this.buildCurrentQuantities({ includeLegacyIssuePermits: true });
+  }
+
+  private async buildCurrentQuantities({ includeLegacyIssuePermits }: { includeLegacyIssuePermits: boolean }) {
+    const [materialRows, movementRows, conversionRows, legacyMovementRows] = await Promise.all([
+      this.db
+        .select({
+          code: materials.code,
+          legacyCode: materials.legacyCode,
+          title: materials.title,
+          materialType: materials.materialType,
+          unitOfMeasurement: materials.unitOfMeasurement,
+          openingQuantity: materials.openingQuantity,
+          minimumStock: materials.minimumStock,
+          subCategoryId: materialCategorySubs.id,
+          subCategoryTitle: materialCategorySubs.title,
+          subCategoryLegacyCode: materialCategorySubs.legacyCode,
+          mainCategoryId: materialCategoryMains.id,
+          mainCategoryTitle: materialCategoryMains.title,
+          mainCategoryLegacyCode: materialCategoryMains.legacyCode,
+        })
+        .from(materials)
+        .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
+        .innerJoin(materialCategoryMains, eq(materialCategorySubs.mainCategoryId, materialCategoryMains.id))
+        .where(isNull(materials.deletedAt))
+        .orderBy(asc(materials.code)),
+      this.db
+        .select({
+          materialCode: inventoryTransactionItems.materialCode,
+          transactionType: inventoryTransactions.transactionType,
+          unitOfMeasurementSelected: inventoryTransactionItems.unitOfMeasurementSelected,
+          quantity: sql<string>`sum(${inventoryTransactionItems.quantity})`,
+          lineCount: count(),
+        })
+        .from(inventoryTransactionItems)
+        .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
+        .innerJoin(materials, eq(inventoryTransactionItems.materialCode, materials.code))
+        .where(isNull(materials.deletedAt))
+        .groupBy(
+          inventoryTransactionItems.materialCode,
+          inventoryTransactions.transactionType,
+          inventoryTransactionItems.unitOfMeasurementSelected,
+        ),
+      this.db
+        .select({
+          id: materialUnitConversions.id,
+          materialCode: materialUnitConversions.materialCode,
+          unit: materialUnitConversions.unit,
+          conversionFactorToBase: materialUnitConversions.conversionFactorToBase,
+        })
+        .from(materialUnitConversions)
+        .innerJoin(materials, eq(materialUnitConversions.materialCode, materials.code))
+        .where(isNull(materials.deletedAt)),
+      includeLegacyIssuePermits
+        ? this.db
+            .select({
+              materialCode: legacyIssuePermitItems.materialCode,
+              unitOfMeasurementSelected: legacyIssuePermitItems.unitOfMeasurementSelected,
+              quantity: sql<string | null>`sum(${legacyIssuePermitItems.quantity})`,
+              lineCount: count(),
+              incompleteLineCount: sql<number>`count(*) filter (where ${legacyIssuePermitItems.quantity} is null)`,
+            })
+            .from(legacyIssuePermitItems)
+            .innerJoin(legacyIssuePermits, eq(legacyIssuePermitItems.issuePermitId, legacyIssuePermits.id))
+            .innerJoin(materials, eq(legacyIssuePermitItems.materialCode, materials.code))
+            .where(
+              and(
+                isNull(materials.deletedAt),
+                eq(legacyIssuePermits.isCancelled, false),
+                isNotNull(legacyIssuePermitItems.materialCode),
+              ),
+            )
+            .groupBy(legacyIssuePermitItems.materialCode, legacyIssuePermitItems.unitOfMeasurementSelected)
+        : Promise.resolve([]),
+    ]);
+
+    const conversionsByCode = new Map<string, MaterialUnitConversionSummary[]>();
+    for (const conversion of conversionRows) {
+      const list = conversionsByCode.get(conversion.materialCode) ?? [];
+      list.push({
+        id: conversion.id,
+        unit: conversion.unit as MaterialUnit,
+        conversionFactorToBase: Number(conversion.conversionFactorToBase),
+      });
+      conversionsByCode.set(conversion.materialCode, list);
+    }
+
+    const movementsByCode = new Map<string, typeof movementRows>();
+    for (const movement of movementRows) {
+      const list = movementsByCode.get(movement.materialCode) ?? [];
+      list.push(movement);
+      movementsByCode.set(movement.materialCode, list);
+    }
+
+    const legacyMovementsByCode = new Map<string, typeof legacyMovementRows>();
+    for (const movement of legacyMovementRows) {
+      if (!movement.materialCode) continue;
+      const list = legacyMovementsByCode.get(movement.materialCode) ?? [];
+      list.push(movement);
+      legacyMovementsByCode.set(movement.materialCode, list);
+    }
+
+    const rows = materialRows.map((material) => {
+      const baseUnit = material.unitOfMeasurement as MaterialUnit;
+      const unitConversions = conversionsByCode.get(material.code) ?? [];
+      const conversions = unitConversions.map((row) => ({
+        unit: row.unit as MaterialUnit,
+        conversionFactorToBase: row.conversionFactorToBase,
+      }));
+
+      let receiptsQuantity = 0;
+      let issuesQuantity = 0;
+      let returnsQuantity = 0;
+      let missingConversionCount = 0;
+
+      for (const movement of movementsByCode.get(material.code) ?? []) {
+        const lineUnit = movement.unitOfMeasurementSelected as MaterialUnit;
+        if (!this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions)) {
+          missingConversionCount += Number(movement.lineCount);
+          continue;
+        }
+        const baseQuantity = toBaseQuantity(
+          Number(movement.quantity),
+          resolveConversionFactor(lineUnit, baseUnit, conversions),
+        );
+        const transactionType = movement.transactionType as InventoryTransactionType;
+        if (transactionType === INVENTORY_TRANSACTION_TYPES.RECEIPT) receiptsQuantity += baseQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE) issuesQuantity += baseQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.RETURN) returnsQuantity += baseQuantity;
+      }
+
+      for (const movement of legacyMovementsByCode.get(material.code) ?? []) {
+        const lineUnit = movement.unitOfMeasurementSelected;
+        if (
+          lineUnit == null ||
+          movement.quantity == null ||
+          !this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions)
+        ) {
+          missingConversionCount += Number(movement.lineCount);
+          continue;
+        }
+        missingConversionCount += Number(movement.incompleteLineCount);
+        issuesQuantity += toBaseQuantity(
+          Number(movement.quantity),
+          resolveConversionFactor(lineUnit, baseUnit, conversions),
+        );
+      }
+
+      const openingQuantity = Number(material.openingQuantity ?? 0);
+      const currentQuantity = this.roundQuantity(openingQuantity + receiptsQuantity - issuesQuantity + returnsQuantity);
+      const minimumStock = material.minimumStock == null ? null : Number(material.minimumStock);
+
+      return {
+        code: material.code,
+        legacyCode: material.legacyCode,
+        title: material.title,
+        materialType: material.materialType,
+        unitOfMeasurement: baseUnit,
+        unitConversions,
+        mainCategoryId: material.mainCategoryId,
+        mainCategoryTitle: material.mainCategoryTitle,
+        mainCategoryLegacyCode: material.mainCategoryLegacyCode,
+        subCategoryId: material.subCategoryId,
+        subCategoryTitle: material.subCategoryTitle,
+        subCategoryLegacyCode: material.subCategoryLegacyCode,
+        openingQuantity,
+        receiptsQuantity: this.roundQuantity(receiptsQuantity),
+        issuesQuantity: this.roundQuantity(issuesQuantity),
+        returnsQuantity: this.roundQuantity(returnsQuantity),
+        currentQuantity,
+        minimumStock,
+        stockStatus: this.deriveStockStatus(currentQuantity, minimumStock),
+        missingConversionCount,
+      };
+    });
+
+    return {
+      generatedAt: new Date(),
+      rows,
+      missingConversionMaterialCount: rows.filter((row) => row.missingConversionCount > 0).length,
+    };
+  }
+
+  /** Movement ledger for one material with a running balance in base units. */
+  public async getStockCard(params: { materialCode?: string; from?: string; to?: string }) {
+    return this.buildStockCard(params, { includeLegacyIssuePermits: false });
+  }
+
+  /** Same ledger as `getStockCard`, interleaved with non-cancelled legacy issue permit lines as issues. */
+  public async getStockCardLegacy(params: { materialCode?: string; from?: string; to?: string }) {
+    return this.buildStockCard(params, { includeLegacyIssuePermits: true });
+  }
+
+  private async buildStockCard(
+    params: { materialCode?: string; from?: string; to?: string },
+    { includeLegacyIssuePermits }: { includeLegacyIssuePermits: boolean },
+  ) {
+    const materialCode = params.materialCode?.trim();
+    if (!materialCode) {
+      throw new BadRequestException(translate('materialCode is required.', 'رمز المادة مطلوب.'));
+    }
+
+    const [material] = await this.db
+      .select({
+        code: materials.code,
+        legacyCode: materials.legacyCode,
+        title: materials.title,
+        materialType: materials.materialType,
+        unitOfMeasurement: materials.unitOfMeasurement,
+        openingQuantity: materials.openingQuantity,
+        minimumStock: materials.minimumStock,
+        subCategoryId: materialCategorySubs.id,
+        subCategoryTitle: materialCategorySubs.title,
+        mainCategoryId: materialCategoryMains.id,
+        mainCategoryTitle: materialCategoryMains.title,
+      })
+      .from(materials)
+      .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
+      .innerJoin(materialCategoryMains, eq(materialCategorySubs.mainCategoryId, materialCategoryMains.id))
+      .where(eq(materials.code, materialCode))
+      .limit(1);
+
+    if (!material) {
+      throw new NotFoundException(
+        translate(`Material with code ${materialCode} does not exist.`, `لا توجد مادة بالرمز ${materialCode}.`),
+      );
+    }
+
+    const dateRange = this.buildInclusiveDateRange(params.from, params.to);
+    const materialPurchaseSupplier = alias(suppliers, 'mpo_supplier');
+    const receiptOutsourcingOrder = alias(outsourcingOrders, 'receipt_outsourcing_order');
+    const outsourcingSupplier = alias(suppliers, 'oso_supplier');
+    const linkedOutsourcingOrderId = sql`coalesce(${inventoryTransactions.outsourcingOrderId}, ${outsourcingReceipts.outsourcingOrderId})`;
+
+    const lineRows = await this.db
+      .select({
+        itemId: inventoryTransactionItems.id,
+        transactionId: inventoryTransactions.id,
+        transactionCode: inventoryTransactions.code,
+        legacyNumber: inventoryTransactions.legacyNumber,
+        transactionType: inventoryTransactions.transactionType,
+        date: inventoryTransactions.createdAt,
+        notes: inventoryTransactions.notes,
+        unitOfMeasurementSelected: inventoryTransactionItems.unitOfMeasurementSelected,
+        quantity: inventoryTransactionItems.quantity,
+        materialPurchaseReceiptId: inventoryTransactions.materialPurchaseReceiptId,
+        materialPurchaseReceiptCode: materialPurchaseReceipts.code,
+        materialPurchaseOrderId: materialPurchaseOrders.id,
+        materialPurchaseOrderCode: materialPurchaseOrders.code,
+        materialPurchaseSupplierName: materialPurchaseSupplier.name,
+        materialPurchaseInvoiceNumbers: sql<(string | null)[] | null>`(
+          select coalesce(array_agg(si.invoice_number order by si.issued_at desc nulls last, si.created_at desc), '{}')
+          from supplier_invoices si
+          where si.material_purchase_order_id = ${materialPurchaseOrders.id}
+        )`,
+        outsourcingReceiptId: inventoryTransactions.outsourcingReceiptId,
+        outsourcingReceiptCode: outsourcingReceipts.code,
+        outsourcingOrderId: inventoryTransactions.outsourcingOrderId,
+        outsourcingOrderCode: outsourcingOrders.code,
+        linkedOutsourcingOrderId: receiptOutsourcingOrder.id,
+        linkedOutsourcingOrderCode: receiptOutsourcingOrder.code,
+        outsourcingSupplierName: outsourcingSupplier.name,
+        outsourcingInvoiceNumbers: sql<(string | null)[] | null>`(
+          select coalesce(array_agg(si.invoice_number order by si.issued_at desc nulls last, si.created_at desc), '{}')
+          from supplier_invoices si
+          where si.outsourcing_order_id = ${receiptOutsourcingOrder.id}
+        )`,
+        maintenanceOrderId: inventoryTransactions.maintenanceOrderId,
+        maintenanceOrderCode: maintenanceOrders.code,
+        productionPlanItemId: inventoryTransactions.productionPlanItemId,
+        productionPlanId: productionPlans.id,
+        productionPlanCode: productionPlans.code,
+        contractId: inventoryTransactions.contractId,
+        contractCode: contracts.code,
+      })
+      .from(inventoryTransactionItems)
+      .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
+      .leftJoin(materialPurchaseReceipts, eq(inventoryTransactions.materialPurchaseReceiptId, materialPurchaseReceipts.id))
+      .leftJoin(materialPurchaseOrders, eq(materialPurchaseReceipts.materialPurchaseOrderId, materialPurchaseOrders.id))
+      .leftJoin(materialPurchaseSupplier, eq(materialPurchaseOrders.supplierId, materialPurchaseSupplier.id))
+      .leftJoin(outsourcingReceipts, eq(inventoryTransactions.outsourcingReceiptId, outsourcingReceipts.id))
+      .leftJoin(outsourcingOrders, eq(inventoryTransactions.outsourcingOrderId, outsourcingOrders.id))
+      .leftJoin(receiptOutsourcingOrder, eq(linkedOutsourcingOrderId, receiptOutsourcingOrder.id))
+      .leftJoin(outsourcingSupplier, eq(receiptOutsourcingOrder.supplierId, outsourcingSupplier.id))
+      .leftJoin(maintenanceOrders, eq(inventoryTransactions.maintenanceOrderId, maintenanceOrders.id))
+      .leftJoin(productionPlanItems, eq(inventoryTransactions.productionPlanItemId, productionPlanItems.id))
+      .leftJoin(productionPlans, eq(productionPlanItems.planId, productionPlans.id))
+      .leftJoin(contracts, eq(inventoryTransactions.contractId, contracts.id))
+      .where(eq(inventoryTransactionItems.materialCode, materialCode))
+      .orderBy(asc(inventoryTransactions.createdAt), asc(inventoryTransactions.code), asc(inventoryTransactionItems.id));
+
+    const [materialWithConversions] = await this.attachUnitConversions([{ ...material, materialCode: material.code }]);
+    const baseUnit = material.unitOfMeasurement as MaterialUnit;
+    const conversions = materialWithConversions.unitConversions.map((row) => ({
+      unit: row.unit as MaterialUnit,
+      conversionFactorToBase: row.conversionFactorToBase,
+    }));
+
+    const inventoryLines: StockCardLine[] = lineRows.map((line) => ({
+      itemId: line.itemId,
+      transactionId: line.transactionId,
+      transactionCode: line.transactionCode,
+      legacyNumber: line.legacyNumber,
+      transactionType: line.transactionType as InventoryTransactionType,
+      date: new Date(line.date),
+      notes: line.notes,
+      source: this.resolveInventorySource(line),
+      unitOfMeasurementSelected: line.unitOfMeasurementSelected as MaterialUnit,
+      quantity: Number(line.quantity),
+    }));
+
+    const lines = includeLegacyIssuePermits
+      ? this.mergeStockCardLines(inventoryLines, await this.getLegacyIssuePermitStockCardLines(materialCode))
+      : inventoryLines;
+
+    const openingQuantity = Number(material.openingQuantity ?? 0);
+    let balance = openingQuantity;
+    let openingBalance = openingQuantity;
+    let receiptsQuantity = 0;
+    let issuesQuantity = 0;
+    let returnsQuantity = 0;
+    let missingConversionCount = 0;
+    let currentQuantity = openingQuantity;
+
+    const entries: StockCardEntry[] = [];
+
+    for (const line of lines) {
+      const lineUnit = line.unitOfMeasurementSelected;
+      const quantity = line.quantity;
+      const transactionType = line.transactionType;
+      const canConvert =
+        lineUnit != null && quantity != null && this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions);
+      const signedQuantity =
+        canConvert && lineUnit != null && quantity != null
+          ? this.roundQuantity(
+              this.inventorySign(transactionType) *
+                toBaseQuantity(quantity, resolveConversionFactor(lineUnit, baseUnit, conversions)),
+            )
+          : null;
+
+      if (signedQuantity != null) currentQuantity += signedQuantity;
+
+      const date = line.date;
+      if (dateRange.from && date < dateRange.from) {
+        if (signedQuantity == null) missingConversionCount += 1;
+        else balance += signedQuantity;
+        openingBalance = balance;
+        continue;
+      }
+      if (dateRange.to && date > dateRange.to) continue;
+
+      if (signedQuantity == null) {
+        missingConversionCount += 1;
+      } else {
+        balance += signedQuantity;
+        if (transactionType === INVENTORY_TRANSACTION_TYPES.RECEIPT) receiptsQuantity += signedQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE) issuesQuantity -= signedQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.RETURN) returnsQuantity += signedQuantity;
+      }
+
+      entries.push({
+        ...line,
+        unitOfMeasurementSelected: lineUnit ?? baseUnit,
+        quantity: quantity ?? 0,
+        signedQuantity,
+        runningBalance: this.roundQuantity(balance),
+      });
+    }
+
+    const minimumStock = material.minimumStock == null ? null : Number(material.minimumStock);
+    currentQuantity = this.roundQuantity(currentQuantity);
+
+    return {
+      material: {
+        code: material.code,
+        legacyCode: material.legacyCode,
+        title: material.title,
+        materialType: material.materialType,
+        unitOfMeasurement: baseUnit,
+        unitConversions: materialWithConversions.unitConversions,
+        mainCategoryId: material.mainCategoryId,
+        mainCategoryTitle: material.mainCategoryTitle,
+        subCategoryId: material.subCategoryId,
+        subCategoryTitle: material.subCategoryTitle,
+        openingQuantity,
+        minimumStock,
+        currentQuantity,
+        stockStatus: this.deriveStockStatus(currentQuantity, minimumStock),
+      },
+      summary: {
+        openingBalance: this.roundQuantity(openingBalance),
+        receiptsQuantity: this.roundQuantity(receiptsQuantity),
+        issuesQuantity: this.roundQuantity(issuesQuantity),
+        returnsQuantity: this.roundQuantity(returnsQuantity),
+        closingBalance: this.roundQuantity(balance),
+        lineCount: entries.length,
+        missingConversionCount,
+      },
+      entries,
+    };
+  }
+
+  /** Non-cancelled legacy issue permit lines for one material, shaped as issue stock card lines. */
+  private async getLegacyIssuePermitStockCardLines(materialCode: string): Promise<StockCardLine[]> {
+    const rows = await this.db
+      .select({
+        itemId: legacyIssuePermitItems.id,
+        issuePermitId: legacyIssuePermits.id,
+        issuePermitNumber: legacyIssuePermits.issuePermitNumber,
+        isSst: legacyIssuePermits.isSst,
+        date: legacyIssuePermits.date,
+        permitType: legacyIssuePermits.permitType,
+        issueOrderNumber: legacyIssuePermits.issueOrderNumber,
+        contractNumber: legacyIssuePermits.contractNumber,
+        maintenanceOrderNumber: legacyIssuePermits.maintenanceOrderNumber,
+        maintenanceOrderType: legacyIssuePermits.maintenanceOrderType,
+        productionSubDepartment: legacyIssuePermits.productionSubDepartment,
+        customerName: customers.name,
+        hasMultipleCustomers: legacyIssuePermits.hasMultipleCustomers,
+        permitNotes: legacyIssuePermits.notes,
+        itemNotes: legacyIssuePermitItems.notes,
+        unitOfMeasurementSelected: legacyIssuePermitItems.unitOfMeasurementSelected,
+        quantity: legacyIssuePermitItems.quantity,
+      })
+      .from(legacyIssuePermitItems)
+      .innerJoin(legacyIssuePermits, eq(legacyIssuePermitItems.issuePermitId, legacyIssuePermits.id))
+      .leftJoin(customers, eq(legacyIssuePermits.customerId, customers.id))
+      .where(and(eq(legacyIssuePermitItems.materialCode, materialCode), eq(legacyIssuePermits.isCancelled, false)))
+      .orderBy(
+        asc(legacyIssuePermits.date),
+        asc(legacyIssuePermits.issuePermitNumber),
+        asc(legacyIssuePermitItems.sequenceOrder),
+        asc(legacyIssuePermitItems.id),
+      );
+
+    return rows.map((row) => ({
+      itemId: row.itemId,
+      transactionId: row.issuePermitId,
+      transactionCode: row.issuePermitNumber,
+      legacyNumber: row.issuePermitNumber,
+      transactionType: INVENTORY_TRANSACTION_TYPES.ISSUE,
+      date: new Date(row.date),
+      notes: row.itemNotes?.trim() || row.permitNotes,
+      source: {
+        kind: INVENTORY_SOURCE_KINDS.LEGACY_ISSUE_PERMIT,
+        id: row.issuePermitId,
+        code: row.issuePermitNumber,
+        order: null,
+        legacyIssuePermit: {
+          issuePermitNumber: row.issuePermitNumber,
+          isSst: row.isSst,
+          permitType: row.permitType,
+          issueOrderNumber: row.issueOrderNumber,
+          contractNumber: row.contractNumber,
+          maintenanceOrderNumber: row.maintenanceOrderNumber,
+          maintenanceOrderType: row.maintenanceOrderType,
+          productionSubDepartment: row.productionSubDepartment,
+          customerName: row.customerName,
+          hasMultipleCustomers: row.hasMultipleCustomers,
+        },
+      },
+      unitOfMeasurementSelected: row.unitOfMeasurementSelected,
+      quantity: row.quantity == null ? null : Number(row.quantity),
+    }));
+  }
+
+  /** Chronological merge of two already-sorted line lists; inventory transactions win on equal dates. */
+  private mergeStockCardLines(inventoryLines: StockCardLine[], legacyLines: StockCardLine[]): StockCardLine[] {
+    const merged: StockCardLine[] = [];
+    let inventoryIndex = 0;
+    let legacyIndex = 0;
+    while (inventoryIndex < inventoryLines.length && legacyIndex < legacyLines.length) {
+      const inventoryLine = inventoryLines[inventoryIndex];
+      const legacyLine = legacyLines[legacyIndex];
+      if (legacyLine.date.getTime() < inventoryLine.date.getTime()) {
+        merged.push(legacyLine);
+        legacyIndex += 1;
+      } else {
+        merged.push(inventoryLine);
+        inventoryIndex += 1;
+      }
+    }
+    while (inventoryIndex < inventoryLines.length) merged.push(inventoryLines[inventoryIndex++]);
+    while (legacyIndex < legacyLines.length) merged.push(legacyLines[legacyIndex++]);
+    return merged;
   }
 
   public async getLegacyIssuePermitSummary(params: { from?: string; to?: string }) {
@@ -1207,6 +1785,123 @@ export class MaterialsReportsService {
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
     };
+  }
+
+  /** Date-only `to` values cover the whole day so same-day movements stay inside the range. */
+  private buildInclusiveDateRange(from?: string, to?: string): { from?: Date; to?: Date } {
+    const range = this.buildDateRange(from, to);
+    if (range.from && Number.isNaN(range.from.getTime())) {
+      throw new BadRequestException(translate('Invalid from date.', 'تاريخ البداية غير صالح.'));
+    }
+    if (range.to && Number.isNaN(range.to.getTime())) {
+      throw new BadRequestException(translate('Invalid to date.', 'تاريخ النهاية غير صالح.'));
+    }
+    if (range.to && to && /^\d{4}-\d{2}-\d{2}$/.test(to.trim())) {
+      range.to = new Date(range.to.getTime() + 24 * 60 * 60 * 1000 - 1);
+    }
+    return range;
+  }
+
+  private inventorySign(transactionType: InventoryTransactionType): 1 | -1 {
+    return transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE ? -1 : 1;
+  }
+
+  private roundQuantity(value: number): number {
+    const rounded = Math.round(value * 1e6) / 1e6;
+    return Math.abs(rounded) < QUANTITY_EPSILON ? 0 : rounded;
+  }
+
+  private deriveStockStatus(quantity: number, minimumStock: number | null): StockStatus {
+    if (quantity <= 0) return 'out_of_stock';
+    if (minimumStock != null && quantity <= minimumStock) return 'low_stock';
+    return 'in_stock';
+  }
+
+  private resolveInventorySource(line: {
+    materialPurchaseReceiptId: string | null;
+    materialPurchaseReceiptCode: string | null;
+    materialPurchaseOrderId: string | null;
+    materialPurchaseOrderCode: string | null;
+    materialPurchaseSupplierName: string | null;
+    materialPurchaseInvoiceNumbers: (string | null)[] | null;
+    outsourcingReceiptId: string | null;
+    outsourcingReceiptCode: string | null;
+    outsourcingOrderId: string | null;
+    outsourcingOrderCode: string | null;
+    linkedOutsourcingOrderId: string | null;
+    linkedOutsourcingOrderCode: string | null;
+    outsourcingSupplierName: string | null;
+    outsourcingInvoiceNumbers: (string | null)[] | null;
+    maintenanceOrderId: string | null;
+    maintenanceOrderCode: string | null;
+    productionPlanItemId: string | null;
+    productionPlanId: string | null;
+    productionPlanCode: string | null;
+    contractId: string | null;
+    contractCode: string | null;
+  }): InventorySource | null {
+    const outsourcingOrder: InventorySourceOrder | null =
+      line.linkedOutsourcingOrderId && line.linkedOutsourcingOrderCode
+        ? {
+            id: line.linkedOutsourcingOrderId,
+            code: line.linkedOutsourcingOrderCode,
+            supplierName: line.outsourcingSupplierName,
+            invoiceNumbers: toInvoiceNumbers(line.outsourcingInvoiceNumbers),
+          }
+        : null;
+
+    if (line.materialPurchaseReceiptId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.MATERIAL_PURCHASE_RECEIPT,
+        id: line.materialPurchaseReceiptId,
+        code: line.materialPurchaseReceiptCode,
+        order:
+          line.materialPurchaseOrderId && line.materialPurchaseOrderCode
+            ? {
+                id: line.materialPurchaseOrderId,
+                code: line.materialPurchaseOrderCode,
+                supplierName: line.materialPurchaseSupplierName,
+                invoiceNumbers: toInvoiceNumbers(line.materialPurchaseInvoiceNumbers),
+              }
+            : null,
+      };
+    }
+    if (line.outsourcingReceiptId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_RECEIPT,
+        id: line.outsourcingReceiptId,
+        code: line.outsourcingReceiptCode,
+        order: outsourcingOrder,
+      };
+    }
+    if (line.outsourcingOrderId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_ORDER,
+        id: line.outsourcingOrderId,
+        code: line.outsourcingOrderCode,
+        order: outsourcingOrder,
+      };
+    }
+    if (line.maintenanceOrderId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.MAINTENANCE_ORDER,
+        id: line.maintenanceOrderId,
+        code: line.maintenanceOrderCode,
+        order: null,
+      };
+    }
+    if (line.productionPlanItemId && line.productionPlanId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.PRODUCTION_PLAN,
+        id: line.productionPlanId,
+        code: line.productionPlanCode,
+        order: null,
+      };
+    }
+    if (line.contractId) {
+      return { kind: INVENTORY_SOURCE_KINDS.CONTRACT, id: line.contractId, code: line.contractCode, order: null };
+    }
+    return null;
   }
 
   private canConvertEnteredUnitToBase(

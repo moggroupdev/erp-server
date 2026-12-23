@@ -820,6 +820,13 @@
       "when": 1797860271209,
       "tag": "0116_lyrical_xorn",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1798017063291,
+      "tag": "0117_sudden_living_lightning",
+      "breakpoints": true
     }
   ]
 }

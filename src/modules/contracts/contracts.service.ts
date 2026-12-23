@@ -377,6 +377,11 @@ export class ContractsService {
       }));
 
     const progressByItemId = await this.getReceptionQuantityProgressByContractItemId(materialItemsForProgress);
+    const unitIds = contract.items.flatMap((item) => (item.productUnits ?? []).map((unit) => unit.id));
+    const [referencedUnitIds, referencedItemIds] = await Promise.all([
+      this.referencedProductUnitIds(unitIds),
+      this.referencedContractItemIds(contract.items.map((item) => item.id)),
+    ]);
 
     return {
       ...contract,
@@ -393,6 +398,10 @@ export class ContractsService {
               })),
             }
           : null;
+        const productUnits = (item.productUnits ?? []).map((unit) => ({
+          ...unit,
+          isInUse: referencedUnitIds.has(unit.id),
+        }));
 
         return {
           ...item,
@@ -409,7 +418,8 @@ export class ContractsService {
               }
             : null,
           material,
-          productUnits: item.productUnits ?? [],
+          productUnits,
+          isInUse: referencedItemIds.has(item.id) || productUnits.some((unit) => unit.isInUse),
           ...(item.itemType === LINE_ITEM_TYPES.MATERIAL
             ? {
                 quantityReceived: progress?.quantityReceived ?? 0,
