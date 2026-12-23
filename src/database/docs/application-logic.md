@@ -157,7 +157,7 @@ Temporary reverse-entry path for historical supplier invoices and addition permi
 
 Date mapping: invoice `issuedAt` → MPO `created_at` / `completed_at`, invoice `issued_at` / `created_at`. Each permit `receivedAt` → MPR `received_at` / `created_at` and IVT `created_at`. Permit calendar day must be on or after the invoice issue day.
 
-Uniqueness: invoice number unique per supplier; `legacy_number` unique among existing IVTs and within the payload; no repeated material inside one permit. Units validated via `MaterialUnitValidationService`. MPO / MPR / IVT notes use `LEGACY_RECEIPT_IMPORT_NOTE` (distinct from `SEED_IMPORT_NOTE` so seeded wipe scripts do not match). Does not update `materials.quantity` / `materials.unit_price` (same deferred rule as normal receipt → IVT).
+Uniqueness: invoice number unique per supplier; `legacy_number` unique among existing IVTs and within the payload; no repeated material inside one permit. Units validated via `MaterialUnitValidationService`. MPO / MPR / IVT notes use `LEGACY_RECEIPT_IMPORT_NOTE` (distinct from `SEED_IMPORT_NOTE` so the deprecated seeded wipe scripts do not match). Does not update `materials.quantity` / `materials.unit_price` (same deferred rule as normal receipt → IVT).
 
 ### Purchasing
 
@@ -240,7 +240,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
   - `pdf_filename` optional on existing rows; set on create and/or via authenticated upload (`PATCH /supplier-invoices/:id/pdf`)
   - Attach or replace PDF on an existing invoice via `PATCH /supplier-invoices/:id/pdf`: app parses the ETA PDF and the user confirms; then overwrite `invoice_number`, `issued_at`, amount fields, and `pdf_filename` from the confirmed values; enforce unique `(supplier_id, invoice_number)` excluding the current row when the number changes
   - Accept PDF only (`application/pdf`), max 10 MB; store under `uploads/supplier-invoices/` as `{supplierCode}_{invoiceNumber}_{shortId}.pdf` (storage key only; display/download name is built by the client); upload and replace use the same path (save → update row → delete previous file if any)
-  - Legacy PDFs from a source folder are linked by `npm run seed:invoice-pdfs` (matches `data/invoices/totals.xlsx` to `supplier_invoices`, copies into `uploads/supplier-invoices/` with the same `{supplierCode}_{invoiceNumber}_{shortId}.pdf` naming, then sets `pdf_filename`)
+  - Legacy PDFs from a source folder were linked by the deprecated `scripts/_deprecated/seeding/seed-invoice-pdfs.ts` (matches `data/invoices/totals.xlsx` to `supplier_invoices`, copies into `uploads/supplier-invoices/` with the same `{supplierCode}_{invoiceNumber}_{shortId}.pdf` naming, then sets `pdf_filename`)
   - Replacing a PDF deletes the previous file on disk after the new file is saved successfully
   - Download is authenticated (`GET /supplier-invoices/:id/pdf`); do not rely on public static serving for invoice PDFs
 
@@ -388,7 +388,7 @@ Working drawing files on a catalog dimension. Flat list, no revisions; files are
 
 ### Materials
 
-**Important (temporary):** The natural model for supplied (resale) goods is the product catalog: `products` with `source_type = imported`, using product purchasing and serial / `product_units` tracking. By administrative decision they currently live as `materials` with `material_type = supplied_products`, and therefore follow ordinary inventory movements and the material purchasing cycle like other materials. Trade-offs: the product purchasing path is not applied as designed, and these items cannot use product units or serial tracking. This placement is temporary; the intent is to restore supplied products to the product lifecycle and product purchasing path later. One-time seed helper: `scripts/others/create-supplied-products-from-imported.ts` (active imported products → `supplied_products` materials).
+**Important (temporary):** The natural model for supplied (resale) goods is the product catalog: `products` with `source_type = imported`, using product purchasing and serial / `product_units` tracking. By administrative decision they currently live as `materials` with `material_type = supplied_products`, and therefore follow ordinary inventory movements and the material purchasing cycle like other materials. Trade-offs: the product purchasing path is not applied as designed, and these items cannot use product units or serial tracking. This placement is temporary; the intent is to restore supplied products to the product lifecycle and product purchasing path later. One-time seed helper (deprecated, archived under `scripts/_deprecated/`): `scripts/_deprecated/others/create-supplied-products-from-imported.ts` (active imported products → `supplied_products` materials).
 
 **Note (unplanned):** `tools_and_equipment` is a material type today and uses traditional stock movements. Longer term they likely need a custody / asset lifecycle separate from ordinary inventory issues (possibly a dedicated table). No design or schedule yet — do not invent a special path until planned.
 

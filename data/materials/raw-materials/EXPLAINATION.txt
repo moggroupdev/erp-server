@@ -42,9 +42,9 @@ extract-raw-materials.ts stock scan (which only reads the flat stock/ directory)
 must be handled by a dedicated extract script.
 
 Subcategory 12/02 ("زجاج راكد") has no legacy codes in codes.xls. Its materials are extracted
-directly from stock/special-case/راكد الزجاج.xls via:
+directly from stock/special-case/راكد الزجاج.xls via the deprecated script:
 
-  npm run extract:stagnant-glass
+  scripts/_deprecated/cleaning/extract-stagnant-glass.ts
 
 Output: data/materials/raw-materials/results/clean-stagnant-glass.csv
 Seeded with legacyCode = null (no official 8-digit legacy code exists for these items).
