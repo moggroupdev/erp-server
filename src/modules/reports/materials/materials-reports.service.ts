@@ -49,6 +49,7 @@ const INVENTORY_SOURCE_KINDS = {
   MAINTENANCE_ORDER: 'maintenance_order',
   PRODUCTION_PLAN: 'production_plan',
   CONTRACT: 'contract',
+  LEGACY_ISSUE_PERMIT: 'legacy_issue_permit',
 } as const;
 
 type InventorySourceKind = (typeof INVENTORY_SOURCE_KINDS)[keyof typeof INVENTORY_SOURCE_KINDS];
@@ -66,6 +67,42 @@ type InventorySource = {
   code: string | null;
   /** Linked purchase / outsourcing order, with its supplier and supplier invoices. */
   order: InventorySourceOrder | null;
+  /** Set only on legacy issue permit lines (legacy stock card). */
+  legacyIssuePermit?: LegacyIssuePermitSource;
+};
+
+type LegacyIssuePermitSource = {
+  issuePermitNumber: string;
+  isSst: boolean;
+  permitType: (typeof LEGACY_ISSUE_PERMIT_TYPE_VALUES)[number];
+  issueOrderNumber: string | null;
+  contractNumber: string | null;
+  maintenanceOrderNumber: string | null;
+  maintenanceOrderType: (typeof LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES)[number] | null;
+  productionSubDepartment: (typeof PRODUCTION_SUB_DEPARTMENT_VALUES)[number] | null;
+  customerName: string | null;
+  hasMultipleCustomers: boolean;
+};
+
+type StockCardEntry = {
+  itemId: string;
+  transactionId: string;
+  transactionCode: string;
+  legacyNumber: string | null;
+  transactionType: InventoryTransactionType;
+  date: Date;
+  notes: string | null;
+  source: InventorySource | null;
+  unitOfMeasurementSelected: MaterialUnit;
+  quantity: number;
+  signedQuantity: number | null;
+  runningBalance: number;
+};
+
+/** A stock card line before the running balance is applied; legacy permit lines may lack a unit or quantity. */
+type StockCardLine = Omit<StockCardEntry, 'signedQuantity' | 'runningBalance' | 'unitOfMeasurementSelected' | 'quantity'> & {
+  unitOfMeasurementSelected: MaterialUnit | null;
+  quantity: number | null;
 };
 
 function toInvoiceNumbers(value: (string | null)[] | null | undefined): string[] {
@@ -172,7 +209,16 @@ export class MaterialsReportsService {
 
   /** Live on-hand stock per active material: openingQuantity + receipts - issues + returns, in base units. */
   public async getCurrentQuantities() {
-    const [materialRows, movementRows, conversionRows] = await Promise.all([
+    return this.buildCurrentQuantities({ includeLegacyIssuePermits: false });
+  }
+
+  /** Same as `getCurrentQuantities`, with non-cancelled legacy issue permit lines counted as additional issues. */
+  public async getCurrentQuantitiesLegacy() {
+    return this.buildCurrentQuantities({ includeLegacyIssuePermits: true });
+  }
+
+  private async buildCurrentQuantities({ includeLegacyIssuePermits }: { includeLegacyIssuePermits: boolean }) {
+    const [materialRows, movementRows, conversionRows, legacyMovementRows] = await Promise.all([
       this.db
         .select({
           code: materials.code,
@@ -221,6 +267,27 @@ export class MaterialsReportsService {
         .from(materialUnitConversions)
         .innerJoin(materials, eq(materialUnitConversions.materialCode, materials.code))
         .where(isNull(materials.deletedAt)),
+      includeLegacyIssuePermits
+        ? this.db
+            .select({
+              materialCode: legacyIssuePermitItems.materialCode,
+              unitOfMeasurementSelected: legacyIssuePermitItems.unitOfMeasurementSelected,
+              quantity: sql<string | null>`sum(${legacyIssuePermitItems.quantity})`,
+              lineCount: count(),
+              incompleteLineCount: sql<number>`count(*) filter (where ${legacyIssuePermitItems.quantity} is null)`,
+            })
+            .from(legacyIssuePermitItems)
+            .innerJoin(legacyIssuePermits, eq(legacyIssuePermitItems.issuePermitId, legacyIssuePermits.id))
+            .innerJoin(materials, eq(legacyIssuePermitItems.materialCode, materials.code))
+            .where(
+              and(
+                isNull(materials.deletedAt),
+                eq(legacyIssuePermits.isCancelled, false),
+                isNotNull(legacyIssuePermitItems.materialCode),
+              ),
+            )
+            .groupBy(legacyIssuePermitItems.materialCode, legacyIssuePermitItems.unitOfMeasurementSelected)
+        : Promise.resolve([]),
     ]);
 
     const conversionsByCode = new Map<string, MaterialUnitConversionSummary[]>();
@@ -239,6 +306,14 @@ export class MaterialsReportsService {
       const list = movementsByCode.get(movement.materialCode) ?? [];
       list.push(movement);
       movementsByCode.set(movement.materialCode, list);
+    }
+
+    const legacyMovementsByCode = new Map<string, typeof legacyMovementRows>();
+    for (const movement of legacyMovementRows) {
+      if (!movement.materialCode) continue;
+      const list = legacyMovementsByCode.get(movement.materialCode) ?? [];
+      list.push(movement);
+      legacyMovementsByCode.set(movement.materialCode, list);
     }
 
     const rows = materialRows.map((material) => {
@@ -268,6 +343,23 @@ export class MaterialsReportsService {
         if (transactionType === INVENTORY_TRANSACTION_TYPES.RECEIPT) receiptsQuantity += baseQuantity;
         else if (transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE) issuesQuantity += baseQuantity;
         else if (transactionType === INVENTORY_TRANSACTION_TYPES.RETURN) returnsQuantity += baseQuantity;
+      }
+
+      for (const movement of legacyMovementsByCode.get(material.code) ?? []) {
+        const lineUnit = movement.unitOfMeasurementSelected;
+        if (
+          lineUnit == null ||
+          movement.quantity == null ||
+          !this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions)
+        ) {
+          missingConversionCount += Number(movement.lineCount);
+          continue;
+        }
+        missingConversionCount += Number(movement.incompleteLineCount);
+        issuesQuantity += toBaseQuantity(
+          Number(movement.quantity),
+          resolveConversionFactor(lineUnit, baseUnit, conversions),
+        );
       }
 
       const openingQuantity = Number(material.openingQuantity ?? 0);
@@ -307,6 +399,18 @@ export class MaterialsReportsService {
 
   /** Movement ledger for one material with a running balance in base units. */
   public async getStockCard(params: { materialCode?: string; from?: string; to?: string }) {
+    return this.buildStockCard(params, { includeLegacyIssuePermits: false });
+  }
+
+  /** Same ledger as `getStockCard`, interleaved with non-cancelled legacy issue permit lines as issues. */
+  public async getStockCardLegacy(params: { materialCode?: string; from?: string; to?: string }) {
+    return this.buildStockCard(params, { includeLegacyIssuePermits: true });
+  }
+
+  private async buildStockCard(
+    params: { materialCode?: string; from?: string; to?: string },
+    { includeLegacyIssuePermits }: { includeLegacyIssuePermits: boolean },
+  ) {
     const materialCode = params.materialCode?.trim();
     if (!materialCode) {
       throw new BadRequestException(translate('materialCode is required.', 'رمز المادة مطلوب.'));
@@ -408,6 +512,23 @@ export class MaterialsReportsService {
       conversionFactorToBase: row.conversionFactorToBase,
     }));
 
+    const inventoryLines: StockCardLine[] = lineRows.map((line) => ({
+      itemId: line.itemId,
+      transactionId: line.transactionId,
+      transactionCode: line.transactionCode,
+      legacyNumber: line.legacyNumber,
+      transactionType: line.transactionType as InventoryTransactionType,
+      date: new Date(line.date),
+      notes: line.notes,
+      source: this.resolveInventorySource(line),
+      unitOfMeasurementSelected: line.unitOfMeasurementSelected as MaterialUnit,
+      quantity: Number(line.quantity),
+    }));
+
+    const lines = includeLegacyIssuePermits
+      ? this.mergeStockCardLines(inventoryLines, await this.getLegacyIssuePermitStockCardLines(materialCode))
+      : inventoryLines;
+
     const openingQuantity = Number(material.openingQuantity ?? 0);
     let balance = openingQuantity;
     let openingBalance = openingQuantity;
@@ -417,36 +538,25 @@ export class MaterialsReportsService {
     let missingConversionCount = 0;
     let currentQuantity = openingQuantity;
 
-    const entries: {
-      itemId: string;
-      transactionId: string;
-      transactionCode: string;
-      legacyNumber: string | null;
-      transactionType: InventoryTransactionType;
-      date: Date;
-      notes: string | null;
-      source: InventorySource | null;
-      unitOfMeasurementSelected: MaterialUnit;
-      quantity: number;
-      signedQuantity: number | null;
-      runningBalance: number;
-    }[] = [];
+    const entries: StockCardEntry[] = [];
 
-    for (const line of lineRows) {
-      const lineUnit = line.unitOfMeasurementSelected as MaterialUnit;
-      const quantity = Number(line.quantity);
-      const transactionType = line.transactionType as InventoryTransactionType;
-      const canConvert = this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions);
-      const signedQuantity = canConvert
-        ? this.roundQuantity(
-            this.inventorySign(transactionType) *
-              toBaseQuantity(quantity, resolveConversionFactor(lineUnit, baseUnit, conversions)),
-          )
-        : null;
+    for (const line of lines) {
+      const lineUnit = line.unitOfMeasurementSelected;
+      const quantity = line.quantity;
+      const transactionType = line.transactionType;
+      const canConvert =
+        lineUnit != null && quantity != null && this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions);
+      const signedQuantity =
+        canConvert && lineUnit != null && quantity != null
+          ? this.roundQuantity(
+              this.inventorySign(transactionType) *
+                toBaseQuantity(quantity, resolveConversionFactor(lineUnit, baseUnit, conversions)),
+            )
+          : null;
 
       if (signedQuantity != null) currentQuantity += signedQuantity;
 
-      const date = new Date(line.date);
+      const date = line.date;
       if (dateRange.from && date < dateRange.from) {
         if (signedQuantity == null) missingConversionCount += 1;
         else balance += signedQuantity;
@@ -465,16 +575,9 @@ export class MaterialsReportsService {
       }
 
       entries.push({
-        itemId: line.itemId,
-        transactionId: line.transactionId,
-        transactionCode: line.transactionCode,
-        legacyNumber: line.legacyNumber,
-        transactionType,
-        date,
-        notes: line.notes,
-        source: this.resolveInventorySource(line),
-        unitOfMeasurementSelected: lineUnit,
-        quantity,
+        ...line,
+        unitOfMeasurementSelected: lineUnit ?? baseUnit,
+        quantity: quantity ?? 0,
         signedQuantity,
         runningBalance: this.roundQuantity(balance),
       });
@@ -511,6 +614,91 @@ export class MaterialsReportsService {
       },
       entries,
     };
+  }
+
+  /** Non-cancelled legacy issue permit lines for one material, shaped as issue stock card lines. */
+  private async getLegacyIssuePermitStockCardLines(materialCode: string): Promise<StockCardLine[]> {
+    const rows = await this.db
+      .select({
+        itemId: legacyIssuePermitItems.id,
+        issuePermitId: legacyIssuePermits.id,
+        issuePermitNumber: legacyIssuePermits.issuePermitNumber,
+        isSst: legacyIssuePermits.isSst,
+        date: legacyIssuePermits.date,
+        permitType: legacyIssuePermits.permitType,
+        issueOrderNumber: legacyIssuePermits.issueOrderNumber,
+        contractNumber: legacyIssuePermits.contractNumber,
+        maintenanceOrderNumber: legacyIssuePermits.maintenanceOrderNumber,
+        maintenanceOrderType: legacyIssuePermits.maintenanceOrderType,
+        productionSubDepartment: legacyIssuePermits.productionSubDepartment,
+        customerName: customers.name,
+        hasMultipleCustomers: legacyIssuePermits.hasMultipleCustomers,
+        permitNotes: legacyIssuePermits.notes,
+        itemNotes: legacyIssuePermitItems.notes,
+        unitOfMeasurementSelected: legacyIssuePermitItems.unitOfMeasurementSelected,
+        quantity: legacyIssuePermitItems.quantity,
+      })
+      .from(legacyIssuePermitItems)
+      .innerJoin(legacyIssuePermits, eq(legacyIssuePermitItems.issuePermitId, legacyIssuePermits.id))
+      .leftJoin(customers, eq(legacyIssuePermits.customerId, customers.id))
+      .where(and(eq(legacyIssuePermitItems.materialCode, materialCode), eq(legacyIssuePermits.isCancelled, false)))
+      .orderBy(
+        asc(legacyIssuePermits.date),
+        asc(legacyIssuePermits.issuePermitNumber),
+        asc(legacyIssuePermitItems.sequenceOrder),
+        asc(legacyIssuePermitItems.id),
+      );
+
+    return rows.map((row) => ({
+      itemId: row.itemId,
+      transactionId: row.issuePermitId,
+      transactionCode: row.issuePermitNumber,
+      legacyNumber: row.issuePermitNumber,
+      transactionType: INVENTORY_TRANSACTION_TYPES.ISSUE,
+      date: new Date(row.date),
+      notes: row.itemNotes?.trim() || row.permitNotes,
+      source: {
+        kind: INVENTORY_SOURCE_KINDS.LEGACY_ISSUE_PERMIT,
+        id: row.issuePermitId,
+        code: row.issuePermitNumber,
+        order: null,
+        legacyIssuePermit: {
+          issuePermitNumber: row.issuePermitNumber,
+          isSst: row.isSst,
+          permitType: row.permitType,
+          issueOrderNumber: row.issueOrderNumber,
+          contractNumber: row.contractNumber,
+          maintenanceOrderNumber: row.maintenanceOrderNumber,
+          maintenanceOrderType: row.maintenanceOrderType,
+          productionSubDepartment: row.productionSubDepartment,
+          customerName: row.customerName,
+          hasMultipleCustomers: row.hasMultipleCustomers,
+        },
+      },
+      unitOfMeasurementSelected: row.unitOfMeasurementSelected,
+      quantity: row.quantity == null ? null : Number(row.quantity),
+    }));
+  }
+
+  /** Chronological merge of two already-sorted line lists; inventory transactions win on equal dates. */
+  private mergeStockCardLines(inventoryLines: StockCardLine[], legacyLines: StockCardLine[]): StockCardLine[] {
+    const merged: StockCardLine[] = [];
+    let inventoryIndex = 0;
+    let legacyIndex = 0;
+    while (inventoryIndex < inventoryLines.length && legacyIndex < legacyLines.length) {
+      const inventoryLine = inventoryLines[inventoryIndex];
+      const legacyLine = legacyLines[legacyIndex];
+      if (legacyLine.date.getTime() < inventoryLine.date.getTime()) {
+        merged.push(legacyLine);
+        legacyIndex += 1;
+      } else {
+        merged.push(inventoryLine);
+        inventoryIndex += 1;
+      }
+    }
+    while (inventoryIndex < inventoryLines.length) merged.push(inventoryLines[inventoryIndex++]);
+    while (legacyIndex < legacyLines.length) merged.push(legacyLines[legacyIndex++]);
+    return merged;
   }
 
   public async getLegacyIssuePermitSummary(params: { from?: string; to?: string }) {
