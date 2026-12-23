@@ -25,6 +25,22 @@ export class MaterialsReportsController {
     return this.materialsReportsService.getCategoryStats(mainCategoryId);
   }
 
+  @Get('current-quantities')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_MATERIAL_CURRENT_QUANTITIES_REPORT)
+  @ApiBearerAuth()
+  getCurrentQuantities() {
+    return this.materialsReportsService.getCurrentQuantities();
+  }
+
+  @Get('stock-card')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.READ_MATERIAL_STOCK_CARD_REPORT)
+  @ApiBearerAuth()
+  getStockCard(@Query('materialCode') materialCode: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.materialsReportsService.getStockCard({ materialCode, from, to });
+  }
+
   @Get('legacy-issue-permit-summary')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_LEGACY_ISSUE_PERMIT_SUMMARY_REPORT)

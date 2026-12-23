@@ -1,20 +1,30 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import {
+  contracts,
   customers,
+  inventoryTransactionItems,
+  inventoryTransactions,
   legacyIssuePermitItems,
   legacyIssuePermits,
+  maintenanceOrders,
   materialCategoryMains,
   materialCategorySubs,
+  materialPurchaseReceipts,
   materials,
   materialUnitConversions,
+  outsourcingOrders,
+  outsourcingReceipts,
+  productionPlanItems,
+  productionPlans,
   users,
 } from 'src/database/schema';
 import type { MaterialUnitConversionSummary } from 'src/utils/extras/material-unit-conversions-extra';
 import { getKnownConversionFactorToBase, resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import {
+  INVENTORY_TRANSACTION_TYPES,
   LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_TYPES,
@@ -27,6 +37,22 @@ import type { MaterialUnit } from 'src/utils/types';
 const STOCK_STATUS_VALUES = ['out_of_stock', 'low_stock', 'in_stock'] as const;
 
 type StockStatus = (typeof STOCK_STATUS_VALUES)[number];
+
+type InventoryTransactionType = (typeof INVENTORY_TRANSACTION_TYPES)[keyof typeof INVENTORY_TRANSACTION_TYPES];
+
+const INVENTORY_SOURCE_KINDS = {
+  MATERIAL_PURCHASE_RECEIPT: 'material_purchase_receipt',
+  OUTSOURCING_RECEIPT: 'outsourcing_receipt',
+  OUTSOURCING_ORDER: 'outsourcing_order',
+  MAINTENANCE_ORDER: 'maintenance_order',
+  PRODUCTION_PLAN: 'production_plan',
+  CONTRACT: 'contract',
+} as const;
+
+type InventorySourceKind = (typeof INVENTORY_SOURCE_KINDS)[keyof typeof INVENTORY_SOURCE_KINDS];
+
+/** Rounding noise from repeated unit conversions should not flip a zero balance. */
+const QUANTITY_EPSILON = 1e-9;
 
 const TOP_MATERIALS_LIMIT = 10;
 const LOW_STOCK_LIMIT = 20;
@@ -120,6 +146,321 @@ export class MaterialsReportsService {
       topMaterialsByValue,
       topMaterialsByQuantity,
       lowStockMaterials,
+    };
+  }
+
+  /** Live on-hand stock per active material: openingQuantity + receipts - issues + returns, in base units. */
+  public async getCurrentQuantities() {
+    const [materialRows, movementRows, conversionRows] = await Promise.all([
+      this.db
+        .select({
+          code: materials.code,
+          legacyCode: materials.legacyCode,
+          title: materials.title,
+          materialType: materials.materialType,
+          unitOfMeasurement: materials.unitOfMeasurement,
+          openingQuantity: materials.openingQuantity,
+          minimumStock: materials.minimumStock,
+          subCategoryId: materialCategorySubs.id,
+          subCategoryTitle: materialCategorySubs.title,
+          mainCategoryId: materialCategoryMains.id,
+          mainCategoryTitle: materialCategoryMains.title,
+        })
+        .from(materials)
+        .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
+        .innerJoin(materialCategoryMains, eq(materialCategorySubs.mainCategoryId, materialCategoryMains.id))
+        .where(isNull(materials.deletedAt))
+        .orderBy(asc(materials.code)),
+      this.db
+        .select({
+          materialCode: inventoryTransactionItems.materialCode,
+          transactionType: inventoryTransactions.transactionType,
+          unitOfMeasurementSelected: inventoryTransactionItems.unitOfMeasurementSelected,
+          quantity: sql<string>`sum(${inventoryTransactionItems.quantity})`,
+          lineCount: count(),
+        })
+        .from(inventoryTransactionItems)
+        .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
+        .innerJoin(materials, eq(inventoryTransactionItems.materialCode, materials.code))
+        .where(isNull(materials.deletedAt))
+        .groupBy(
+          inventoryTransactionItems.materialCode,
+          inventoryTransactions.transactionType,
+          inventoryTransactionItems.unitOfMeasurementSelected,
+        ),
+      this.db
+        .select({
+          id: materialUnitConversions.id,
+          materialCode: materialUnitConversions.materialCode,
+          unit: materialUnitConversions.unit,
+          conversionFactorToBase: materialUnitConversions.conversionFactorToBase,
+        })
+        .from(materialUnitConversions)
+        .innerJoin(materials, eq(materialUnitConversions.materialCode, materials.code))
+        .where(isNull(materials.deletedAt)),
+    ]);
+
+    const conversionsByCode = new Map<string, MaterialUnitConversionSummary[]>();
+    for (const conversion of conversionRows) {
+      const list = conversionsByCode.get(conversion.materialCode) ?? [];
+      list.push({
+        id: conversion.id,
+        unit: conversion.unit as MaterialUnit,
+        conversionFactorToBase: Number(conversion.conversionFactorToBase),
+      });
+      conversionsByCode.set(conversion.materialCode, list);
+    }
+
+    const movementsByCode = new Map<string, typeof movementRows>();
+    for (const movement of movementRows) {
+      const list = movementsByCode.get(movement.materialCode) ?? [];
+      list.push(movement);
+      movementsByCode.set(movement.materialCode, list);
+    }
+
+    const rows = materialRows.map((material) => {
+      const baseUnit = material.unitOfMeasurement as MaterialUnit;
+      const unitConversions = conversionsByCode.get(material.code) ?? [];
+      const conversions = unitConversions.map((row) => ({
+        unit: row.unit as MaterialUnit,
+        conversionFactorToBase: row.conversionFactorToBase,
+      }));
+
+      let receiptsQuantity = 0;
+      let issuesQuantity = 0;
+      let returnsQuantity = 0;
+      let missingConversionCount = 0;
+
+      for (const movement of movementsByCode.get(material.code) ?? []) {
+        const lineUnit = movement.unitOfMeasurementSelected as MaterialUnit;
+        if (!this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions)) {
+          missingConversionCount += Number(movement.lineCount);
+          continue;
+        }
+        const baseQuantity = toBaseQuantity(
+          Number(movement.quantity),
+          resolveConversionFactor(lineUnit, baseUnit, conversions),
+        );
+        const transactionType = movement.transactionType as InventoryTransactionType;
+        if (transactionType === INVENTORY_TRANSACTION_TYPES.RECEIPT) receiptsQuantity += baseQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE) issuesQuantity += baseQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.RETURN) returnsQuantity += baseQuantity;
+      }
+
+      const openingQuantity = Number(material.openingQuantity ?? 0);
+      const currentQuantity = this.roundQuantity(openingQuantity + receiptsQuantity - issuesQuantity + returnsQuantity);
+      const minimumStock = material.minimumStock == null ? null : Number(material.minimumStock);
+
+      return {
+        code: material.code,
+        legacyCode: material.legacyCode,
+        title: material.title,
+        materialType: material.materialType,
+        unitOfMeasurement: baseUnit,
+        unitConversions,
+        mainCategoryId: material.mainCategoryId,
+        mainCategoryTitle: material.mainCategoryTitle,
+        subCategoryId: material.subCategoryId,
+        subCategoryTitle: material.subCategoryTitle,
+        openingQuantity,
+        receiptsQuantity: this.roundQuantity(receiptsQuantity),
+        issuesQuantity: this.roundQuantity(issuesQuantity),
+        returnsQuantity: this.roundQuantity(returnsQuantity),
+        currentQuantity,
+        minimumStock,
+        stockStatus: this.deriveStockStatus(currentQuantity, minimumStock),
+        missingConversionCount,
+      };
+    });
+
+    return {
+      generatedAt: new Date(),
+      rows,
+      missingConversionMaterialCount: rows.filter((row) => row.missingConversionCount > 0).length,
+    };
+  }
+
+  /** Movement ledger for one material with a running balance in base units. */
+  public async getStockCard(params: { materialCode?: string; from?: string; to?: string }) {
+    const materialCode = params.materialCode?.trim();
+    if (!materialCode) {
+      throw new BadRequestException(translate('materialCode is required.', 'رمز المادة مطلوب.'));
+    }
+
+    const [material] = await this.db
+      .select({
+        code: materials.code,
+        legacyCode: materials.legacyCode,
+        title: materials.title,
+        materialType: materials.materialType,
+        unitOfMeasurement: materials.unitOfMeasurement,
+        openingQuantity: materials.openingQuantity,
+        minimumStock: materials.minimumStock,
+        subCategoryId: materialCategorySubs.id,
+        subCategoryTitle: materialCategorySubs.title,
+        mainCategoryId: materialCategoryMains.id,
+        mainCategoryTitle: materialCategoryMains.title,
+      })
+      .from(materials)
+      .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
+      .innerJoin(materialCategoryMains, eq(materialCategorySubs.mainCategoryId, materialCategoryMains.id))
+      .where(eq(materials.code, materialCode))
+      .limit(1);
+
+    if (!material) {
+      throw new NotFoundException(
+        translate(`Material with code ${materialCode} does not exist.`, `لا توجد مادة بالرمز ${materialCode}.`),
+      );
+    }
+
+    const dateRange = this.buildInclusiveDateRange(params.from, params.to);
+
+    const lineRows = await this.db
+      .select({
+        itemId: inventoryTransactionItems.id,
+        transactionId: inventoryTransactions.id,
+        transactionCode: inventoryTransactions.code,
+        legacyNumber: inventoryTransactions.legacyNumber,
+        transactionType: inventoryTransactions.transactionType,
+        date: inventoryTransactions.createdAt,
+        notes: inventoryTransactions.notes,
+        unitOfMeasurementSelected: inventoryTransactionItems.unitOfMeasurementSelected,
+        quantity: inventoryTransactionItems.quantity,
+        materialPurchaseReceiptId: inventoryTransactions.materialPurchaseReceiptId,
+        materialPurchaseReceiptCode: materialPurchaseReceipts.code,
+        outsourcingReceiptId: inventoryTransactions.outsourcingReceiptId,
+        outsourcingReceiptCode: outsourcingReceipts.code,
+        outsourcingOrderId: inventoryTransactions.outsourcingOrderId,
+        outsourcingOrderCode: outsourcingOrders.code,
+        maintenanceOrderId: inventoryTransactions.maintenanceOrderId,
+        maintenanceOrderCode: maintenanceOrders.code,
+        productionPlanItemId: inventoryTransactions.productionPlanItemId,
+        productionPlanId: productionPlans.id,
+        productionPlanCode: productionPlans.code,
+        contractId: inventoryTransactions.contractId,
+        contractCode: contracts.code,
+      })
+      .from(inventoryTransactionItems)
+      .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
+      .leftJoin(materialPurchaseReceipts, eq(inventoryTransactions.materialPurchaseReceiptId, materialPurchaseReceipts.id))
+      .leftJoin(outsourcingReceipts, eq(inventoryTransactions.outsourcingReceiptId, outsourcingReceipts.id))
+      .leftJoin(outsourcingOrders, eq(inventoryTransactions.outsourcingOrderId, outsourcingOrders.id))
+      .leftJoin(maintenanceOrders, eq(inventoryTransactions.maintenanceOrderId, maintenanceOrders.id))
+      .leftJoin(productionPlanItems, eq(inventoryTransactions.productionPlanItemId, productionPlanItems.id))
+      .leftJoin(productionPlans, eq(productionPlanItems.planId, productionPlans.id))
+      .leftJoin(contracts, eq(inventoryTransactions.contractId, contracts.id))
+      .where(eq(inventoryTransactionItems.materialCode, materialCode))
+      .orderBy(asc(inventoryTransactions.createdAt), asc(inventoryTransactions.code), asc(inventoryTransactionItems.id));
+
+    const [materialWithConversions] = await this.attachUnitConversions([{ ...material, materialCode: material.code }]);
+    const baseUnit = material.unitOfMeasurement as MaterialUnit;
+    const conversions = materialWithConversions.unitConversions.map((row) => ({
+      unit: row.unit as MaterialUnit,
+      conversionFactorToBase: row.conversionFactorToBase,
+    }));
+
+    const openingQuantity = Number(material.openingQuantity ?? 0);
+    let balance = openingQuantity;
+    let openingBalance = openingQuantity;
+    let receiptsQuantity = 0;
+    let issuesQuantity = 0;
+    let returnsQuantity = 0;
+    let missingConversionCount = 0;
+    let currentQuantity = openingQuantity;
+
+    const entries: {
+      itemId: string;
+      transactionId: string;
+      transactionCode: string;
+      legacyNumber: string | null;
+      transactionType: InventoryTransactionType;
+      date: Date;
+      notes: string | null;
+      source: { kind: InventorySourceKind; id: string; code: string | null } | null;
+      unitOfMeasurementSelected: MaterialUnit;
+      quantity: number;
+      signedQuantity: number | null;
+      runningBalance: number;
+    }[] = [];
+
+    for (const line of lineRows) {
+      const lineUnit = line.unitOfMeasurementSelected as MaterialUnit;
+      const quantity = Number(line.quantity);
+      const transactionType = line.transactionType as InventoryTransactionType;
+      const canConvert = this.canConvertEnteredUnitToBase(lineUnit, baseUnit, conversions);
+      const signedQuantity = canConvert
+        ? this.roundQuantity(
+            this.inventorySign(transactionType) *
+              toBaseQuantity(quantity, resolveConversionFactor(lineUnit, baseUnit, conversions)),
+          )
+        : null;
+
+      if (signedQuantity != null) currentQuantity += signedQuantity;
+
+      const date = new Date(line.date);
+      if (dateRange.from && date < dateRange.from) {
+        if (signedQuantity == null) missingConversionCount += 1;
+        else balance += signedQuantity;
+        openingBalance = balance;
+        continue;
+      }
+      if (dateRange.to && date > dateRange.to) continue;
+
+      if (signedQuantity == null) {
+        missingConversionCount += 1;
+      } else {
+        balance += signedQuantity;
+        if (transactionType === INVENTORY_TRANSACTION_TYPES.RECEIPT) receiptsQuantity += signedQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE) issuesQuantity -= signedQuantity;
+        else if (transactionType === INVENTORY_TRANSACTION_TYPES.RETURN) returnsQuantity += signedQuantity;
+      }
+
+      entries.push({
+        itemId: line.itemId,
+        transactionId: line.transactionId,
+        transactionCode: line.transactionCode,
+        legacyNumber: line.legacyNumber,
+        transactionType,
+        date,
+        notes: line.notes,
+        source: this.resolveInventorySource(line),
+        unitOfMeasurementSelected: lineUnit,
+        quantity,
+        signedQuantity,
+        runningBalance: this.roundQuantity(balance),
+      });
+    }
+
+    const minimumStock = material.minimumStock == null ? null : Number(material.minimumStock);
+    currentQuantity = this.roundQuantity(currentQuantity);
+
+    return {
+      material: {
+        code: material.code,
+        legacyCode: material.legacyCode,
+        title: material.title,
+        materialType: material.materialType,
+        unitOfMeasurement: baseUnit,
+        unitConversions: materialWithConversions.unitConversions,
+        mainCategoryId: material.mainCategoryId,
+        mainCategoryTitle: material.mainCategoryTitle,
+        subCategoryId: material.subCategoryId,
+        subCategoryTitle: material.subCategoryTitle,
+        openingQuantity,
+        minimumStock,
+        currentQuantity,
+        stockStatus: this.deriveStockStatus(currentQuantity, minimumStock),
+      },
+      summary: {
+        openingBalance: this.roundQuantity(openingBalance),
+        receiptsQuantity: this.roundQuantity(receiptsQuantity),
+        issuesQuantity: this.roundQuantity(issuesQuantity),
+        returnsQuantity: this.roundQuantity(returnsQuantity),
+        closingBalance: this.roundQuantity(balance),
+        lineCount: entries.length,
+        missingConversionCount,
+      },
+      entries,
     };
   }
 
@@ -1207,6 +1548,88 @@ export class MaterialsReportsService {
       from: from ? new Date(from) : undefined,
       to: to ? new Date(to) : undefined,
     };
+  }
+
+  /** Date-only `to` values cover the whole day so same-day movements stay inside the range. */
+  private buildInclusiveDateRange(from?: string, to?: string): { from?: Date; to?: Date } {
+    const range = this.buildDateRange(from, to);
+    if (range.from && Number.isNaN(range.from.getTime())) {
+      throw new BadRequestException(translate('Invalid from date.', 'تاريخ البداية غير صالح.'));
+    }
+    if (range.to && Number.isNaN(range.to.getTime())) {
+      throw new BadRequestException(translate('Invalid to date.', 'تاريخ النهاية غير صالح.'));
+    }
+    if (range.to && to && /^\d{4}-\d{2}-\d{2}$/.test(to.trim())) {
+      range.to = new Date(range.to.getTime() + 24 * 60 * 60 * 1000 - 1);
+    }
+    return range;
+  }
+
+  private inventorySign(transactionType: InventoryTransactionType): 1 | -1 {
+    return transactionType === INVENTORY_TRANSACTION_TYPES.ISSUE ? -1 : 1;
+  }
+
+  private roundQuantity(value: number): number {
+    const rounded = Math.round(value * 1e6) / 1e6;
+    return Math.abs(rounded) < QUANTITY_EPSILON ? 0 : rounded;
+  }
+
+  private deriveStockStatus(quantity: number, minimumStock: number | null): StockStatus {
+    if (quantity <= 0) return 'out_of_stock';
+    if (minimumStock != null && quantity <= minimumStock) return 'low_stock';
+    return 'in_stock';
+  }
+
+  private resolveInventorySource(line: {
+    materialPurchaseReceiptId: string | null;
+    materialPurchaseReceiptCode: string | null;
+    outsourcingReceiptId: string | null;
+    outsourcingReceiptCode: string | null;
+    outsourcingOrderId: string | null;
+    outsourcingOrderCode: string | null;
+    maintenanceOrderId: string | null;
+    maintenanceOrderCode: string | null;
+    productionPlanItemId: string | null;
+    productionPlanId: string | null;
+    productionPlanCode: string | null;
+    contractId: string | null;
+    contractCode: string | null;
+  }): { kind: InventorySourceKind; id: string; code: string | null } | null {
+    if (line.materialPurchaseReceiptId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.MATERIAL_PURCHASE_RECEIPT,
+        id: line.materialPurchaseReceiptId,
+        code: line.materialPurchaseReceiptCode,
+      };
+    }
+    if (line.outsourcingReceiptId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_RECEIPT,
+        id: line.outsourcingReceiptId,
+        code: line.outsourcingReceiptCode,
+      };
+    }
+    if (line.outsourcingOrderId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_ORDER,
+        id: line.outsourcingOrderId,
+        code: line.outsourcingOrderCode,
+      };
+    }
+    if (line.maintenanceOrderId) {
+      return {
+        kind: INVENTORY_SOURCE_KINDS.MAINTENANCE_ORDER,
+        id: line.maintenanceOrderId,
+        code: line.maintenanceOrderCode,
+      };
+    }
+    if (line.productionPlanItemId && line.productionPlanId) {
+      return { kind: INVENTORY_SOURCE_KINDS.PRODUCTION_PLAN, id: line.productionPlanId, code: line.productionPlanCode };
+    }
+    if (line.contractId) {
+      return { kind: INVENTORY_SOURCE_KINDS.CONTRACT, id: line.contractId, code: line.contractCode };
+    }
+    return null;
   }
 
   private canConvertEnteredUnitToBase(

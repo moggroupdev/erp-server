@@ -88,6 +88,8 @@ export const PERMISSION_VALUES = [
   'read_material_category_stats_report',
   'read_legacy_issue_permit_summary_report',
   'read_material_legacy_issue_permit_history_report',
+  'read_material_current_quantities_report',
+  'read_material_stock_card_report',
   'read_material_purchasing_spending_summary_report',
   'read_material_purchasing_price_history_report',
   'read_material_purchasing_category_stats_report',
