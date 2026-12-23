@@ -12,6 +12,7 @@ import {
   maintenanceOrders,
   materialCategoryMains,
   materialCategorySubs,
+  materialPurchaseOrders,
   materialPurchaseReceipts,
   materials,
   materialUnitConversions,
@@ -19,6 +20,7 @@ import {
   outsourcingReceipts,
   productionPlanItems,
   productionPlans,
+  suppliers,
   users,
 } from 'src/database/schema';
 import type { MaterialUnitConversionSummary } from 'src/utils/extras/material-unit-conversions-extra';
@@ -50,6 +52,25 @@ const INVENTORY_SOURCE_KINDS = {
 } as const;
 
 type InventorySourceKind = (typeof INVENTORY_SOURCE_KINDS)[keyof typeof INVENTORY_SOURCE_KINDS];
+
+type InventorySourceOrder = {
+  id: string;
+  code: string;
+  supplierName: string | null;
+  invoiceNumbers: string[];
+};
+
+type InventorySource = {
+  kind: InventorySourceKind;
+  id: string;
+  code: string | null;
+  /** Linked purchase / outsourcing order, with its supplier and supplier invoices. */
+  order: InventorySourceOrder | null;
+};
+
+function toInvoiceNumbers(value: (string | null)[] | null | undefined): string[] {
+  return (value ?? []).filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+}
 
 /** Rounding noise from repeated unit conversions should not flip a zero balance. */
 const QUANTITY_EPSILON = 1e-9;
@@ -163,8 +184,10 @@ export class MaterialsReportsService {
           minimumStock: materials.minimumStock,
           subCategoryId: materialCategorySubs.id,
           subCategoryTitle: materialCategorySubs.title,
+          subCategoryLegacyCode: materialCategorySubs.legacyCode,
           mainCategoryId: materialCategoryMains.id,
           mainCategoryTitle: materialCategoryMains.title,
+          mainCategoryLegacyCode: materialCategoryMains.legacyCode,
         })
         .from(materials)
         .innerJoin(materialCategorySubs, eq(materials.subCategoryId, materialCategorySubs.id))
@@ -260,8 +283,10 @@ export class MaterialsReportsService {
         unitConversions,
         mainCategoryId: material.mainCategoryId,
         mainCategoryTitle: material.mainCategoryTitle,
+        mainCategoryLegacyCode: material.mainCategoryLegacyCode,
         subCategoryId: material.subCategoryId,
         subCategoryTitle: material.subCategoryTitle,
+        subCategoryLegacyCode: material.subCategoryLegacyCode,
         openingQuantity,
         receiptsQuantity: this.roundQuantity(receiptsQuantity),
         issuesQuantity: this.roundQuantity(issuesQuantity),
@@ -314,6 +339,10 @@ export class MaterialsReportsService {
     }
 
     const dateRange = this.buildInclusiveDateRange(params.from, params.to);
+    const materialPurchaseSupplier = alias(suppliers, 'mpo_supplier');
+    const receiptOutsourcingOrder = alias(outsourcingOrders, 'receipt_outsourcing_order');
+    const outsourcingSupplier = alias(suppliers, 'oso_supplier');
+    const linkedOutsourcingOrderId = sql`coalesce(${inventoryTransactions.outsourcingOrderId}, ${outsourcingReceipts.outsourcingOrderId})`;
 
     const lineRows = await this.db
       .select({
@@ -328,10 +357,26 @@ export class MaterialsReportsService {
         quantity: inventoryTransactionItems.quantity,
         materialPurchaseReceiptId: inventoryTransactions.materialPurchaseReceiptId,
         materialPurchaseReceiptCode: materialPurchaseReceipts.code,
+        materialPurchaseOrderId: materialPurchaseOrders.id,
+        materialPurchaseOrderCode: materialPurchaseOrders.code,
+        materialPurchaseSupplierName: materialPurchaseSupplier.name,
+        materialPurchaseInvoiceNumbers: sql<(string | null)[] | null>`(
+          select coalesce(array_agg(si.invoice_number order by si.issued_at desc nulls last, si.created_at desc), '{}')
+          from supplier_invoices si
+          where si.material_purchase_order_id = ${materialPurchaseOrders.id}
+        )`,
         outsourcingReceiptId: inventoryTransactions.outsourcingReceiptId,
         outsourcingReceiptCode: outsourcingReceipts.code,
         outsourcingOrderId: inventoryTransactions.outsourcingOrderId,
         outsourcingOrderCode: outsourcingOrders.code,
+        linkedOutsourcingOrderId: receiptOutsourcingOrder.id,
+        linkedOutsourcingOrderCode: receiptOutsourcingOrder.code,
+        outsourcingSupplierName: outsourcingSupplier.name,
+        outsourcingInvoiceNumbers: sql<(string | null)[] | null>`(
+          select coalesce(array_agg(si.invoice_number order by si.issued_at desc nulls last, si.created_at desc), '{}')
+          from supplier_invoices si
+          where si.outsourcing_order_id = ${receiptOutsourcingOrder.id}
+        )`,
         maintenanceOrderId: inventoryTransactions.maintenanceOrderId,
         maintenanceOrderCode: maintenanceOrders.code,
         productionPlanItemId: inventoryTransactions.productionPlanItemId,
@@ -343,8 +388,12 @@ export class MaterialsReportsService {
       .from(inventoryTransactionItems)
       .innerJoin(inventoryTransactions, eq(inventoryTransactionItems.transactionId, inventoryTransactions.id))
       .leftJoin(materialPurchaseReceipts, eq(inventoryTransactions.materialPurchaseReceiptId, materialPurchaseReceipts.id))
+      .leftJoin(materialPurchaseOrders, eq(materialPurchaseReceipts.materialPurchaseOrderId, materialPurchaseOrders.id))
+      .leftJoin(materialPurchaseSupplier, eq(materialPurchaseOrders.supplierId, materialPurchaseSupplier.id))
       .leftJoin(outsourcingReceipts, eq(inventoryTransactions.outsourcingReceiptId, outsourcingReceipts.id))
       .leftJoin(outsourcingOrders, eq(inventoryTransactions.outsourcingOrderId, outsourcingOrders.id))
+      .leftJoin(receiptOutsourcingOrder, eq(linkedOutsourcingOrderId, receiptOutsourcingOrder.id))
+      .leftJoin(outsourcingSupplier, eq(receiptOutsourcingOrder.supplierId, outsourcingSupplier.id))
       .leftJoin(maintenanceOrders, eq(inventoryTransactions.maintenanceOrderId, maintenanceOrders.id))
       .leftJoin(productionPlanItems, eq(inventoryTransactions.productionPlanItemId, productionPlanItems.id))
       .leftJoin(productionPlans, eq(productionPlanItems.planId, productionPlans.id))
@@ -376,7 +425,7 @@ export class MaterialsReportsService {
       transactionType: InventoryTransactionType;
       date: Date;
       notes: string | null;
-      source: { kind: InventorySourceKind; id: string; code: string | null } | null;
+      source: InventorySource | null;
       unitOfMeasurementSelected: MaterialUnit;
       quantity: number;
       signedQuantity: number | null;
@@ -1583,10 +1632,18 @@ export class MaterialsReportsService {
   private resolveInventorySource(line: {
     materialPurchaseReceiptId: string | null;
     materialPurchaseReceiptCode: string | null;
+    materialPurchaseOrderId: string | null;
+    materialPurchaseOrderCode: string | null;
+    materialPurchaseSupplierName: string | null;
+    materialPurchaseInvoiceNumbers: (string | null)[] | null;
     outsourcingReceiptId: string | null;
     outsourcingReceiptCode: string | null;
     outsourcingOrderId: string | null;
     outsourcingOrderCode: string | null;
+    linkedOutsourcingOrderId: string | null;
+    linkedOutsourcingOrderCode: string | null;
+    outsourcingSupplierName: string | null;
+    outsourcingInvoiceNumbers: (string | null)[] | null;
     maintenanceOrderId: string | null;
     maintenanceOrderCode: string | null;
     productionPlanItemId: string | null;
@@ -1594,12 +1651,31 @@ export class MaterialsReportsService {
     productionPlanCode: string | null;
     contractId: string | null;
     contractCode: string | null;
-  }): { kind: InventorySourceKind; id: string; code: string | null } | null {
+  }): InventorySource | null {
+    const outsourcingOrder: InventorySourceOrder | null =
+      line.linkedOutsourcingOrderId && line.linkedOutsourcingOrderCode
+        ? {
+            id: line.linkedOutsourcingOrderId,
+            code: line.linkedOutsourcingOrderCode,
+            supplierName: line.outsourcingSupplierName,
+            invoiceNumbers: toInvoiceNumbers(line.outsourcingInvoiceNumbers),
+          }
+        : null;
+
     if (line.materialPurchaseReceiptId) {
       return {
         kind: INVENTORY_SOURCE_KINDS.MATERIAL_PURCHASE_RECEIPT,
         id: line.materialPurchaseReceiptId,
         code: line.materialPurchaseReceiptCode,
+        order:
+          line.materialPurchaseOrderId && line.materialPurchaseOrderCode
+            ? {
+                id: line.materialPurchaseOrderId,
+                code: line.materialPurchaseOrderCode,
+                supplierName: line.materialPurchaseSupplierName,
+                invoiceNumbers: toInvoiceNumbers(line.materialPurchaseInvoiceNumbers),
+              }
+            : null,
       };
     }
     if (line.outsourcingReceiptId) {
@@ -1607,6 +1683,7 @@ export class MaterialsReportsService {
         kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_RECEIPT,
         id: line.outsourcingReceiptId,
         code: line.outsourcingReceiptCode,
+        order: outsourcingOrder,
       };
     }
     if (line.outsourcingOrderId) {
@@ -1614,6 +1691,7 @@ export class MaterialsReportsService {
         kind: INVENTORY_SOURCE_KINDS.OUTSOURCING_ORDER,
         id: line.outsourcingOrderId,
         code: line.outsourcingOrderCode,
+        order: outsourcingOrder,
       };
     }
     if (line.maintenanceOrderId) {
@@ -1621,13 +1699,19 @@ export class MaterialsReportsService {
         kind: INVENTORY_SOURCE_KINDS.MAINTENANCE_ORDER,
         id: line.maintenanceOrderId,
         code: line.maintenanceOrderCode,
+        order: null,
       };
     }
     if (line.productionPlanItemId && line.productionPlanId) {
-      return { kind: INVENTORY_SOURCE_KINDS.PRODUCTION_PLAN, id: line.productionPlanId, code: line.productionPlanCode };
+      return {
+        kind: INVENTORY_SOURCE_KINDS.PRODUCTION_PLAN,
+        id: line.productionPlanId,
+        code: line.productionPlanCode,
+        order: null,
+      };
     }
     if (line.contractId) {
-      return { kind: INVENTORY_SOURCE_KINDS.CONTRACT, id: line.contractId, code: line.contractCode };
+      return { kind: INVENTORY_SOURCE_KINDS.CONTRACT, id: line.contractId, code: line.contractCode, order: null };
     }
     return null;
   }
