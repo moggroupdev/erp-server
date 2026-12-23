@@ -1,0 +1,4 @@
+ALTER TYPE "public"."permission" ADD VALUE 'read_material_current_quantities_report' BEFORE 'read_material_purchasing_spending_summary_report';--> statement-breakpoint
+ALTER TYPE "public"."permission" ADD VALUE 'read_material_stock_card_report' BEFORE 'read_material_purchasing_spending_summary_report';--> statement-breakpoint
+ALTER TYPE "public"."permission" ADD VALUE 'read_material_current_quantities_legacy_report' BEFORE 'read_material_purchasing_spending_summary_report';--> statement-breakpoint
+ALTER TYPE "public"."permission" ADD VALUE 'read_material_stock_card_legacy_report' BEFORE 'read_material_purchasing_spending_summary_report';
