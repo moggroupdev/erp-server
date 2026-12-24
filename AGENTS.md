@@ -99,6 +99,8 @@ After a customers-related schema change: search schema for `customers.id` / `cus
 
 `scripts/_deprecated/` holds retired one-off scripts (legacy seeding, cleaning, and wipe helpers). They are archived only: they have no `package.json` entries and are excluded from `tsconfig.json`, `tsconfig.build.json`, and ESLint. Do **not** update them with schema changes, and do **not** import from them in active scripts or `src/`. Active scripts live directly under `scripts/`.
 
+`data/_deprecated/` holds the matching archived seed/extract inputs and outputs. Active data stays at `data/boms/` (`seed:boms`) and `data/materials/export/` (`export:materials`).
+
 ---
 
 ## Docs & triggers

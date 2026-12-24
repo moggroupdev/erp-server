@@ -37,7 +37,7 @@ These are materials from the main category 03 الغاز:
 
 Special-case stock files (stock/special-case/)
 
-Files placed under data/materials/raw-materials/stock/special-case/ are excluded from the normal
+Files placed under data/_deprecated/materials/raw-materials/stock/special-case/ are excluded from the normal
 extract-raw-materials.ts stock scan (which only reads the flat stock/ directory). Each file there
 must be handled by a dedicated extract script.
 
@@ -46,5 +46,5 @@ directly from stock/special-case/راكد الزجاج.xls via the deprecated sc
 
   scripts/_deprecated/cleaning/extract-stagnant-glass.ts
 
-Output: data/materials/raw-materials/results/clean-stagnant-glass.csv
+Output: data/_deprecated/materials/raw-materials/results/clean-stagnant-glass.csv
 Seeded with legacyCode = null (no official 8-digit legacy code exists for these items).

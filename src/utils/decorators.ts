@@ -41,7 +41,7 @@ export function IsPhone(validationOptions?: PhoneValidationOptions) {
 /**
  * Accepts any hex UUID string Postgres accepts (8-4-4-4-12).
  * Unlike `@IsUUID()`, does not require RFC 4122 version/variant bits — needed for
- * some seeded IDs in `data/departments.csv` that are valid PG uuids but not RFC-strict.
+ * some seeded IDs in `data/_deprecated/departments.csv` that are valid PG uuids but not RFC-strict.
  */
 export function IsUuidString(validationOptions?: ValidationOptions) {
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
