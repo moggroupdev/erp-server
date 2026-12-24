@@ -21,6 +21,7 @@ import {
   AVERAGE_PRICE_GAP_DIRECTION_VALUES,
   APPROVAL_DECISION_VALUES,
   PRODUCTION_SUB_DEPARTMENT_VALUES,
+  PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES,
   LEGACY_ISSUE_PERMIT_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES,
   GENDER_VALUES,
@@ -89,6 +90,8 @@ export type InventoryTransactionType = (typeof INVENTORY_TRANSACTION_TYPE_VALUES
 export type LineItemType = (typeof LINE_ITEM_TYPE_VALUES)[number];
 
 export type ProductionSubDepartment = (typeof PRODUCTION_SUB_DEPARTMENT_VALUES)[number];
+
+export type ProductionPlanManufacturingStatus = (typeof PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES)[number];
 
 export type LegacyIssuePermitType = (typeof LEGACY_ISSUE_PERMIT_TYPE_VALUES)[number];
 

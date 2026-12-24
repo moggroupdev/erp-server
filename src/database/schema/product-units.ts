@@ -18,7 +18,7 @@ export const productUnits = pgTable(
     supplierSerialNumber: text('supplier_serial_number').unique(), // For the imported products
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a product line
     // @CACHING_APP_SYNCED - Unit lifecycle timestamps derived from workflow child tables
-    producedAt: timestamp('produced_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the last production_plan_items row for this unit has completed_at
+    producedAt: timestamp('produced_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the last route-stage production_plan_items row for this unit has completed_at
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
     deliveredAt: timestamp('delivered_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from deliveries.completed_at via delivery_items
     installedAt: timestamp('installed_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from installations.completed_at via installation_items

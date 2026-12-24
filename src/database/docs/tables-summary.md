@@ -94,7 +94,9 @@ Auto-generated on `INSERT` when `code` is null (see [`triggers.sql`](../sql/trig
 | maintenance_order_materials                       | uuid        | —     | NO                                                     | NO        | NO                             |
 | production_plans                                  | uuid        | PPL   | NO                                                     | YES       | YES (NOT NULL)                 |
 | production_sub_department_managers                | enum        | —     | NO                                                     | NO        | NO                             |
-| production_plan_items                             | uuid        | —     | NO                                                     | NO        | NO                             |
+| production_plan_batches                           | uuid        | —     | cancelledAt field                                      | YES       | YES (NOT NULL)                 |
+| production_plan_items                             | uuid        | —     | cancelledAt field                                      | NO        | NO                             |
+| production_plan_material_items                    | uuid        | —     | NO                                                     | NO        | NO                             |
 | production_plan_item_notes                        | uuid        | —     | NO                                                     | YES       | YES (NOT NULL)                 |
 | inventory_transactions                            | uuid        | IVT   | NO                                                     | YES       | YES (NOT NULL)                 |
 | inventory_transaction_items                       | uuid        | —     | NO                                                     | NO        | NO                             |

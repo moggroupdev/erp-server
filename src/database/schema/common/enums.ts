@@ -19,6 +19,7 @@ import {
   INVENTORY_TRANSACTION_TYPE_VALUES,
   LINE_ITEM_TYPE_VALUES,
   PRODUCTION_SUB_DEPARTMENT_VALUES,
+  PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES,
   LEGACY_ISSUE_PERMIT_TYPE_VALUES,
   LEGACY_ISSUE_PERMIT_MAINTENANCE_ORDER_TYPE_VALUES,
   APPROVAL_DECISION_VALUES,
@@ -66,6 +67,11 @@ export const inventoryTransactionTypeEnum = pgEnum('inventory_transaction_type',
 export const lineItemTypeEnum = pgEnum('line_item_type', LINE_ITEM_TYPE_VALUES);
 
 export const productionSubDepartmentEnum = pgEnum('production_sub_department', PRODUCTION_SUB_DEPARTMENT_VALUES);
+
+export const productionPlanManufacturingStatusEnum = pgEnum(
+  'production_plan_manufacturing_status',
+  PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES,
+);
 
 export const maintenanceTypeEnum = pgEnum('maintenance_type', MAINTENANCE_TYPE_VALUES);
 

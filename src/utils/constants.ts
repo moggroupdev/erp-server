@@ -463,6 +463,23 @@ export const PRODUCTION_SUB_DEPARTMENTS = Object.fromEntries(
   [K in Uppercase<(typeof PRODUCTION_SUB_DEPARTMENT_VALUES)[number]>]: Lowercase<K>;
 };
 
+// ==================== PRODUCTION_PLAN_MANUFACTURING_STATUSES ====================
+
+export const PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES = [
+  'not_started',
+  'in_production',
+  'assembling',
+  'ready_for_delivery',
+  'delivered',
+  'on_hold',
+] as const;
+
+export const PRODUCTION_PLAN_MANUFACTURING_STATUSES = Object.fromEntries(
+  PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES.map((status) => [status.toUpperCase(), status]),
+) as {
+  [K in Uppercase<(typeof PRODUCTION_PLAN_MANUFACTURING_STATUS_VALUES)[number]>]: Lowercase<K>;
+};
+
 // ==================== LEGACY_ISSUE_PERMIT_TYPES ====================
 
 export const LEGACY_ISSUE_PERMIT_TYPE_VALUES = [

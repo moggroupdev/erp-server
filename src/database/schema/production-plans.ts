@@ -1,29 +1,110 @@
 import { relations, sql } from 'drizzle-orm';
-import { pgTable, uuid, text, timestamp, check, index, foreignKey, uniqueIndex } from 'drizzle-orm/pg-core';
-import { createdAt, productionSubDepartmentEnum } from './common';
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  check,
+  index,
+  foreignKey,
+  unique,
+  uniqueIndex,
+  integer,
+} from 'drizzle-orm/pg-core';
+import {
+  createdAt,
+  materialUnitEnum,
+  numeric,
+  positiveQuantityCheck,
+  productionPlanManufacturingStatusEnum,
+  productionSubDepartmentEnum,
+} from './common';
+import { PRODUCTION_PLAN_MANUFACTURING_STATUSES } from 'src/utils/constants';
+import { contracts, contractItems } from './contracts';
 import { inventoryTransactions } from './inventory-transactions';
 import { productUnits } from './product-units';
 import { users } from './users';
 
+// One living production plan per production sub-department.
 export const productionPlans = pgTable(
   'production_plans',
   {
     id: uuid('id').defaultRandom().primaryKey(),
     code: text('code').unique().notNull(), // Format: PPL-00000001
-    name: text('name').notNull(),
-    startDate: timestamp('start_date', { withTimezone: true }).notNull(),
-    endDate: timestamp('end_date', { withTimezone: true }).notNull(),
+    productionSubDepartment: productionSubDepartmentEnum('production_sub_department').notNull().unique(),
     notes: text('notes'),
     createdAt,
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
   },
+  (table) => [index('production_plans_created_by_idx').on(table.createdBy)],
+);
+
+export const productionPlanBatches = pgTable(
+  'production_plan_batches',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    planId: uuid('plan_id').notNull(),
+    contractId: uuid('contract_id').notNull(), // @APP_CHECKED - Customer is contracts.customer_id; work-order date is contracts.started_at
+    batchNumber: integer('batch_number').notNull().default(1),
+    plannedDeliveryDate: timestamp('planned_delivery_date', { withTimezone: true }), // Factory planned delivery date; null = undated
+    currentAction: text('current_action'),
+    manufacturingStatus: productionPlanManufacturingStatusEnum('manufacturing_status')
+      .notNull()
+      .default(PRODUCTION_PLAN_MANUFACTURING_STATUSES.NOT_STARTED),
+    notes: text('notes'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user on cancel; null when not cancelled
+    cancellationReason: text('cancellation_reason'), // @APP_CHECKED - Required trimmed non-empty reason on cancel; null when not cancelled
+    createdAt,
+    createdBy: uuid('created_by').notNull(),
+  },
   (table) => [
-    index('production_plans_name_idx').on(table.name),
-    index('production_plans_start_date_idx').on(table.startDate),
-    index('production_plans_end_date_idx').on(table.endDate),
-    check('production_plans_end_date_gte_start_date', sql`${table.endDate} >= ${table.startDate}`),
+    foreignKey({
+      name: 'ppb_plan_id_fk',
+      columns: [table.planId],
+      foreignColumns: [productionPlans.id],
+    }),
+    foreignKey({
+      name: 'ppb_contract_id_fk',
+      columns: [table.contractId],
+      foreignColumns: [contracts.id],
+    }),
+    foreignKey({
+      name: 'ppb_cancelled_by_fk',
+      columns: [table.cancelledBy],
+      foreignColumns: [users.id],
+    }),
+    foreignKey({
+      name: 'ppb_created_by_fk',
+      columns: [table.createdBy],
+      foreignColumns: [users.id],
+    }),
+    index('ppb_plan_id_idx').on(table.planId),
+    index('ppb_contract_id_idx').on(table.contractId),
+    index('ppb_planned_delivery_date_idx').on(table.plannedDeliveryDate),
+    index('ppb_manufacturing_status_idx').on(table.manufacturingStatus),
+    index('ppb_cancelled_at_idx').on(table.cancelledAt),
+    index('ppb_cancelled_by_idx').on(table.cancelledBy),
+    index('ppb_created_by_idx').on(table.createdBy),
+    uniqueIndex('ppb_plan_contract_batch_active_unique')
+      .on(table.planId, table.contractId, table.batchNumber)
+      .where(sql`${table.cancelledAt} IS NULL`),
+    check('ppb_batch_number_positive', sql`${table.batchNumber} > 0`),
+    check(
+      'ppb_cancel_pair',
+      sql`(
+        ${table.cancelledAt} IS NULL
+        AND ${table.cancelledBy} IS NULL
+        AND ${table.cancellationReason} IS NULL
+      ) OR (
+        ${table.cancelledAt} IS NOT NULL
+        AND ${table.cancelledBy} IS NOT NULL
+        AND ${table.cancellationReason} IS NOT NULL
+        AND length(btrim(${table.cancellationReason})) > 0
+      )`,
+    ),
   ],
 );
 
@@ -31,40 +112,61 @@ export const productionPlanItems = pgTable(
   'production_plan_items',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    planId: uuid('plan_id')
-      .notNull()
-      .references(() => productionPlans.id),
-    productUnitId: uuid('product_unit_id')
-      .notNull()
-      .references(() => productUnits.id),
-    productionStage: productionSubDepartmentEnum('production_stage').notNull(), // @APP_CHECKED - Must be a valid route stage in sequence order for the unit's product
-    startDate: timestamp('start_date', { withTimezone: true }),
-    estimatedEndDate: timestamp('estimated_end_date', { withTimezone: true }),
+    batchId: uuid('batch_id').notNull(),
+    productUnitId: uuid('product_unit_id').notNull(), // @APP_CHECKED - Must belong to the batch contract; manufactured product; not cancelled
     completedAt: timestamp('completed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     notes: text('notes'),
   },
   (table) => [
-    index('production_plan_items_plan_id_idx').on(table.planId),
-    index('production_plan_items_product_unit_id_idx').on(table.productUnitId),
-    index('production_plan_items_production_stage_idx').on(table.productionStage),
-    index('production_plan_items_completed_at_idx').on(table.completedAt),
-    index('production_plan_items_cancelled_at_idx').on(table.cancelledAt),
-    uniqueIndex('production_plan_items_plan_unit_stage_active_unique')
-      .on(table.planId, table.productUnitId, table.productionStage)
-      .where(sql`${table.cancelledAt} IS NULL`),
+    foreignKey({
+      name: 'ppi_batch_id_fk',
+      columns: [table.batchId],
+      foreignColumns: [productionPlanBatches.id],
+    }),
+    foreignKey({
+      name: 'ppi_product_unit_id_fk',
+      columns: [table.productUnitId],
+      foreignColumns: [productUnits.id],
+    }),
+    index('ppi_batch_id_idx').on(table.batchId),
+    index('ppi_product_unit_id_idx').on(table.productUnitId),
+    index('ppi_completed_at_idx').on(table.completedAt),
+    index('ppi_cancelled_at_idx').on(table.cancelledAt),
+    unique('ppi_batch_product_unit_unique').on(table.batchId, table.productUnitId),
     check(
-      'production_plan_items_estimated_end_date_gte_start_date',
-      sql`${table.estimatedEndDate} IS NULL OR ${table.startDate} IS NULL OR ${table.estimatedEndDate} >= ${table.startDate}`,
-    ),
-    check(
-      'production_plan_items_completed_at_gte_start_date',
-      sql`${table.completedAt} IS NULL OR ${table.startDate} IS NULL OR ${table.completedAt} >= ${table.startDate}`,
-    ),
-    check(
-      'production_plan_items_completed_cancelled_exclusive',
+      'ppi_completed_cancelled_exclusive',
       sql`${table.completedAt} IS NULL OR ${table.cancelledAt} IS NULL`,
     ),
+  ],
+);
+
+// Manufactured-material quantities planned on a batch. Quantity is in unit_of_measurement_selected.
+export const productionPlanMaterialItems = pgTable(
+  'production_plan_material_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    batchId: uuid('batch_id').notNull(),
+    contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be an active material line on the batch contract; material_type = manufactured_material
+    quantity: numeric('quantity').notNull(),
+    unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions
+    notes: text('notes'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'ppmi_batch_id_fk',
+      columns: [table.batchId],
+      foreignColumns: [productionPlanBatches.id],
+    }),
+    foreignKey({
+      name: 'ppmi_contract_item_id_fk',
+      columns: [table.contractItemId],
+      foreignColumns: [contractItems.id],
+    }),
+    index('ppmi_batch_id_idx').on(table.batchId),
+    index('ppmi_contract_item_id_idx').on(table.contractItemId),
+    unique('ppmi_batch_contract_item_unique').on(table.batchId, table.contractItemId),
+    positiveQuantityCheck('ppmi_quantity_positive', table.quantity),
   ],
 );
 
@@ -97,13 +199,36 @@ export const productionPlansRelations = relations(productionPlans, ({ one, many 
     fields: [productionPlans.createdBy],
     references: [users.id],
   }),
+  batches: many(productionPlanBatches),
+}));
+
+export const productionPlanBatchesRelations = relations(productionPlanBatches, ({ one, many }) => ({
+  plan: one(productionPlans, {
+    fields: [productionPlanBatches.planId],
+    references: [productionPlans.id],
+  }),
+  contract: one(contracts, {
+    fields: [productionPlanBatches.contractId],
+    references: [contracts.id],
+  }),
+  cancelledBy: one(users, {
+    fields: [productionPlanBatches.cancelledBy],
+    references: [users.id],
+    relationName: 'productionPlanBatchCancelledBy',
+  }),
+  createdBy: one(users, {
+    fields: [productionPlanBatches.createdBy],
+    references: [users.id],
+    relationName: 'productionPlanBatchCreatedBy',
+  }),
   items: many(productionPlanItems),
+  materialItems: many(productionPlanMaterialItems),
 }));
 
 export const productionPlanItemsRelations = relations(productionPlanItems, ({ one, many }) => ({
-  plan: one(productionPlans, {
-    fields: [productionPlanItems.planId],
-    references: [productionPlans.id],
+  batch: one(productionPlanBatches, {
+    fields: [productionPlanItems.batchId],
+    references: [productionPlanBatches.id],
   }),
   productUnit: one(productUnits, {
     fields: [productionPlanItems.productUnitId],
@@ -111,6 +236,17 @@ export const productionPlanItemsRelations = relations(productionPlanItems, ({ on
   }),
   notes: many(productionPlanItemNotes),
   inventoryTransactions: many(inventoryTransactions),
+}));
+
+export const productionPlanMaterialItemsRelations = relations(productionPlanMaterialItems, ({ one }) => ({
+  batch: one(productionPlanBatches, {
+    fields: [productionPlanMaterialItems.batchId],
+    references: [productionPlanBatches.id],
+  }),
+  contractItem: one(contractItems, {
+    fields: [productionPlanMaterialItems.contractItemId],
+    references: [contractItems.id],
+  }),
 }));
 
 export const productionPlanItemNotesRelations = relations(productionPlanItemNotes, ({ one }) => ({

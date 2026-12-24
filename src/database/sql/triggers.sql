@@ -864,16 +864,31 @@ BEGIN
       root_record_id := parent_record_id;
 
     -- Production
-    WHEN 'production_plan_items' THEN
+    WHEN 'production_plan_batches' THEN
       parent_table_name := 'production_plans';
       parent_record_id := p_row->>'plan_id';
       root_table_name := 'production_plans';
       root_record_id := parent_record_id;
+    WHEN 'production_plan_items' THEN
+      parent_table_name := 'production_plan_batches';
+      parent_record_id := p_row->>'batch_id';
+      root_table_name := 'production_plans';
+      SELECT plan_id::text INTO v FROM production_plan_batches WHERE id = (p_row->>'batch_id')::uuid;
+      root_record_id := v;
+    WHEN 'production_plan_material_items' THEN
+      parent_table_name := 'production_plan_batches';
+      parent_record_id := p_row->>'batch_id';
+      root_table_name := 'production_plans';
+      SELECT plan_id::text INTO v FROM production_plan_batches WHERE id = (p_row->>'batch_id')::uuid;
+      root_record_id := v;
     WHEN 'production_plan_item_notes' THEN
       parent_table_name := 'production_plan_items';
       parent_record_id := p_row->>'plan_item_id';
       root_table_name := 'production_plans';
-      SELECT plan_id::text INTO v FROM production_plan_items WHERE id = (p_row->>'plan_item_id')::uuid;
+      SELECT b.plan_id::text INTO v
+      FROM production_plan_items i
+      JOIN production_plan_batches b ON b.id = i.batch_id
+      WHERE i.id = (p_row->>'plan_item_id')::uuid;
       root_record_id := v;
 
     -- Inventory (polymorphic source)
@@ -908,9 +923,10 @@ BEGIN
         parent_table_name := 'production_plan_items';
         parent_record_id := p_row->>'production_plan_item_id';
         root_table_name := 'production_plans';
-        SELECT plan_id::text INTO v
-        FROM production_plan_items
-        WHERE id = (p_row->>'production_plan_item_id')::uuid;
+        SELECT b.plan_id::text INTO v
+        FROM production_plan_items i
+        JOIN production_plan_batches b ON b.id = i.batch_id
+        WHERE i.id = (p_row->>'production_plan_item_id')::uuid;
         root_record_id := v;
       ELSIF p_row->>'contract_id' IS NOT NULL THEN
         parent_table_name := 'contracts';
