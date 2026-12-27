@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'crypto';
 import { createReadStream, existsSync } from 'fs';
-import { and, asc, count, desc, eq, ilike, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import {
   BadRequestException,
@@ -188,13 +188,19 @@ export class ProductsService {
 
   public async addDimension(productCode: string, createProductDimensionDto: CreateProductDimensionDto, user: User) {
     const { isStandard, ...dimensionData } = createProductDimensionDto;
+    await this.assertDimensionMeasurementsUnique(productCode, dimensionData);
 
-    const [dimension] = await this.db
-      .insert(productDimensions)
-      .values({ ...dimensionData, productCode, isStandard: isStandard || false, createdBy: user.id })
-      .returning();
+    try {
+      const [dimension] = await this.db
+        .insert(productDimensions)
+        .values({ ...dimensionData, productCode, isStandard: isStandard || false, createdBy: user.id })
+        .returning();
 
-    return dimension;
+      return dimension;
+    } catch (error) {
+      if (this.isUniqueViolation(error)) throw this.dimensionMeasurementsConflict();
+      throw error;
+    }
   }
 
   public async listDimensions(productCode: string) {
@@ -235,15 +241,27 @@ export class ProductsService {
     if (isStandard != null) patch.isStandard = isStandard;
     if (notes !== undefined) patch.notes = notes;
 
-    const [updatedDimension] = await this.db
-      .update(productDimensions)
-      .set(patch)
-      .where(and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)))
-      .returning();
+    await this.assertDimensionMeasurementsUnique(
+      productCode,
+      { length: patch.length ?? null, depth: patch.depth ?? null, diameter: patch.diameter ?? null, height },
+      dimensionId,
+    );
 
-    if (!updatedDimension) throw this.dimensionNotFound(dimensionId, productCode);
+    try {
+      const [updatedDimension] = await this.db
+        .update(productDimensions)
+        .set(patch)
+        .where(and(eq(productDimensions.id, dimensionId), eq(productDimensions.productCode, productCode)))
+        .returning();
 
-    return updatedDimension;
+      if (!updatedDimension) throw this.dimensionNotFound(dimensionId, productCode);
+
+      return updatedDimension;
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      if (this.isUniqueViolation(error)) throw this.dimensionMeasurementsConflict();
+      throw error;
+    }
   }
 
   public async getDimensionDeleteImpact(productCode: string, dimensionId: string): Promise<ProductDimensionDeleteImpact> {
@@ -570,6 +588,50 @@ export class ProductsService {
   }
 
   // ============================== PRIVATE METHODS ==============================
+
+  private dimensionMeasurementsConflict() {
+    return new ConflictException(
+      translate(
+        'This product already has a dimension with the same measurements.',
+        'هذا المنتج لديه مقاس بنفس الأبعاد بالفعل.',
+      ),
+    );
+  }
+
+  private isUniqueViolation(error: unknown) {
+    const candidate = error as { code?: string; cause?: { code?: string } } | null;
+    return candidate?.code === '23505' || candidate?.cause?.code === '23505';
+  }
+
+  private async assertDimensionMeasurementsUnique(
+    productCode: string,
+    measurements: {
+      length?: number | string | null;
+      depth?: number | string | null;
+      diameter?: number | string | null;
+      height: number | string;
+    },
+    excludeId?: string,
+  ) {
+    const existing = await this.db.query.productDimensions.findFirst({
+      where: and(
+        eq(productDimensions.productCode, productCode),
+        measurements.length == null
+          ? isNull(productDimensions.length)
+          : sql`${productDimensions.length} = ${measurements.length}`,
+        measurements.depth == null
+          ? isNull(productDimensions.depth)
+          : sql`${productDimensions.depth} = ${measurements.depth}`,
+        measurements.diameter == null
+          ? isNull(productDimensions.diameter)
+          : sql`${productDimensions.diameter} = ${measurements.diameter}`,
+        sql`${productDimensions.height} = ${measurements.height}`,
+        excludeId ? ne(productDimensions.id, excludeId) : undefined,
+      ),
+      columns: { id: true },
+    });
+    if (existing) throw this.dimensionMeasurementsConflict();
+  }
 
   private dimensionNotFound(dimensionId: string, productCode: string) {
     return new NotFoundException(

@@ -72,6 +72,10 @@ export const productDimensions = pgTable(
   },
   (table) => [
     index('product_dimensions_product_code_idx').on(table.productCode),
+    // Nulls are distinct by default; cylindrical rows leave length/depth null and rectangular rows leave diameter null.
+    unique('product_dimensions_product_measurements_unique')
+      .on(table.productCode, table.length, table.depth, table.diameter, table.height)
+      .nullsNotDistinct(),
     nonNegativeNullableQuantityCheck('product_dimensions_length_non_negative', table.length),
     nonNegativeNullableQuantityCheck('product_dimensions_depth_non_negative', table.depth),
     nonNegativeNullableQuantityCheck('product_dimensions_diameter_non_negative', table.diameter),
