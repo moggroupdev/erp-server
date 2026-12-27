@@ -38,6 +38,8 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `supplier_quotation_items.request_for_quotation_id` | `supplier_quotations.request_for_quotation_id` and `request_for_quotation_items.request_for_quotation_id`                     |
 | `supplier_quotation_items.material_code`            | `request_for_quotation_items.material_code` for `request_for_quotation_item_id`. MPO lines reuse it in `mpoi_sqi_material_fk` |
+| `production_plan_items.plan_id`                     | `production_plan_batches.plan_id` for `batch_id`                                                                              |
+| `production_plan_material_items.plan_id`            | `production_plan_batches.plan_id` for `batch_id`                                                                              |
 
 ---
 
@@ -55,7 +57,6 @@ Not performance caches. The writer sets them from the parent row on insert. Comp
 | `material_purchase_orders.completed_at` | All lines fully received (`received + rejected = ordered`) across receipts                                                                                                                                                       |
 | `product_purchase_orders.completed_at`  | Every ordered unit has a `product_purchase_receipt_items` row                                                                                                                                                                    |
 | `outsourcing_orders.completed_at`       | All lines fully received (`received + rejected = ordered`) across receipts                                                                                                                                                       |
-| `product_units.produced_at`             | `completed_at` of the last route-stage `production_plan_items` row for the unit. Legacy contract review create may set it directly when the unit was already produced                                                              |
 | `product_units.received_at`             | Parent `product_purchase_receipts.received_at` via receipt item                                                                                                                                                                  |
 | `product_units.delivered_at`            | Parent `deliveries.completed_at` via the open `delivery_items` row; cleared on customer return                                                                                                                                   |
 | `product_units.installed_at`            | Parent `installations.completed_at` via the open `installation_items` row; cleared on customer return                                                                                                                            |

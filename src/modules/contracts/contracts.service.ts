@@ -18,7 +18,9 @@ import {
   materialUnitConversions,
   materials,
   productDimensions,
+  productionPlanBatches,
   productionPlanItems,
+  productionPlanMaterialItems,
   productPurchaseOrderItems,
   productPurchaseReceiptItems,
   productUnits,
@@ -922,9 +924,30 @@ export class ContractsService {
                   inArray(productionPlanItems.productUnitId, unitIds),
                   isNull(productionPlanItems.cancelledAt),
                   isNull(productionPlanItems.completedAt),
+                  isNull(productionPlanItems.carriedOverAt),
                 ),
               );
           }
+        }
+
+        const batchRows = await tx
+          .select({ id: productionPlanBatches.id })
+          .from(productionPlanBatches)
+          .where(eq(productionPlanBatches.contractId, id));
+        const batchIds = batchRows.map((row) => row.id);
+
+        if (batchIds.length > 0) {
+          await tx
+            .update(productionPlanMaterialItems)
+            .set({ cancelledAt })
+            .where(
+              and(
+                inArray(productionPlanMaterialItems.batchId, batchIds),
+                isNull(productionPlanMaterialItems.cancelledAt),
+                isNull(productionPlanMaterialItems.completedAt),
+                isNull(productionPlanMaterialItems.carriedOverAt),
+              ),
+            );
         }
       }
 
@@ -1661,7 +1684,7 @@ export class ContractsService {
     const found = new Set<string>();
     if (itemIds.length === 0) return found;
 
-    const [requisitions, purchaseOrders, materialDeliveries, materialReceptions] = await Promise.all([
+    const [requisitions, purchaseOrders, materialDeliveries, materialReceptions, planMaterialItems] = await Promise.all([
       this.db
         .select({ id: materialPurchaseRequisitionItemContractItems.contractItemId })
         .from(materialPurchaseRequisitionItemContractItems)
@@ -1678,9 +1701,19 @@ export class ContractsService {
         .select({ id: customerReceptionMaterialItems.contractItemId })
         .from(customerReceptionMaterialItems)
         .where(inArray(customerReceptionMaterialItems.contractItemId, itemIds)),
+      this.db
+        .select({ id: productionPlanMaterialItems.contractItemId })
+        .from(productionPlanMaterialItems)
+        .where(inArray(productionPlanMaterialItems.contractItemId, itemIds)),
     ]);
 
-    for (const row of [...requisitions, ...purchaseOrders, ...materialDeliveries, ...materialReceptions]) {
+    for (const row of [
+      ...requisitions,
+      ...purchaseOrders,
+      ...materialDeliveries,
+      ...materialReceptions,
+      ...planMaterialItems,
+    ]) {
       found.add(row.id);
     }
     return found;

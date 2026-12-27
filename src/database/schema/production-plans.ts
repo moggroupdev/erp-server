@@ -14,12 +14,11 @@ import {
 import {
   createdAt,
   materialUnitEnum,
+  nonNegativeNullableQuantityCheck,
   numeric,
   positiveQuantityCheck,
-  productionPlanManufacturingStatusEnum,
   productionSubDepartmentEnum,
 } from './common';
-import { PRODUCTION_PLAN_MANUFACTURING_STATUSES } from 'src/utils/constants';
 import { contracts, contractItems } from './contracts';
 import { inventoryTransactions } from './inventory-transactions';
 import { productUnits } from './product-units';
@@ -50,9 +49,6 @@ export const productionPlanBatches = pgTable(
     batchNumber: integer('batch_number').notNull().default(1),
     plannedDeliveryDate: timestamp('planned_delivery_date', { withTimezone: true }), // Factory planned delivery date; null = undated
     currentAction: text('current_action'),
-    manufacturingStatus: productionPlanManufacturingStatusEnum('manufacturing_status')
-      .notNull()
-      .default(PRODUCTION_PLAN_MANUFACTURING_STATUSES.NOT_STARTED),
     notes: text('notes'),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user on cancel; null when not cancelled
@@ -84,10 +80,10 @@ export const productionPlanBatches = pgTable(
     index('ppb_plan_id_idx').on(table.planId),
     index('ppb_contract_id_idx').on(table.contractId),
     index('ppb_planned_delivery_date_idx').on(table.plannedDeliveryDate),
-    index('ppb_manufacturing_status_idx').on(table.manufacturingStatus),
     index('ppb_cancelled_at_idx').on(table.cancelledAt),
     index('ppb_cancelled_by_idx').on(table.cancelledBy),
     index('ppb_created_by_idx').on(table.createdBy),
+    unique('ppb_id_plan_id_unique').on(table.id, table.planId),
     uniqueIndex('ppb_plan_contract_batch_active_unique')
       .on(table.planId, table.contractId, table.batchNumber)
       .where(sql`${table.cancelledAt} IS NULL`),
@@ -113,9 +109,11 @@ export const productionPlanItems = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     batchId: uuid('batch_id').notNull(),
+    planId: uuid('plan_id').notNull(), // Composite-FK integrity copy of production_plan_batches.plan_id
     productUnitId: uuid('product_unit_id').notNull(), // @APP_CHECKED - Must belong to the batch contract; manufactured product; not cancelled
     completedAt: timestamp('completed_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    carriedOverAt: timestamp('carried_over_at', { withTimezone: true }),
     notes: text('notes'),
   },
   (table) => [
@@ -125,18 +123,32 @@ export const productionPlanItems = pgTable(
       foreignColumns: [productionPlanBatches.id],
     }),
     foreignKey({
+      name: 'ppi_batch_plan_fk',
+      columns: [table.batchId, table.planId],
+      foreignColumns: [productionPlanBatches.id, productionPlanBatches.planId],
+    }),
+    foreignKey({
       name: 'ppi_product_unit_id_fk',
       columns: [table.productUnitId],
       foreignColumns: [productUnits.id],
     }),
     index('ppi_batch_id_idx').on(table.batchId),
+    index('ppi_plan_id_idx').on(table.planId),
     index('ppi_product_unit_id_idx').on(table.productUnitId),
     index('ppi_completed_at_idx').on(table.completedAt),
     index('ppi_cancelled_at_idx').on(table.cancelledAt),
+    index('ppi_carried_over_at_idx').on(table.carriedOverAt),
     unique('ppi_batch_product_unit_unique').on(table.batchId, table.productUnitId),
+    uniqueIndex('ppi_plan_unit_active_unique')
+      .on(table.planId, table.productUnitId)
+      .where(sql`${table.cancelledAt} IS NULL AND ${table.carriedOverAt} IS NULL`),
     check(
-      'ppi_completed_cancelled_exclusive',
-      sql`${table.completedAt} IS NULL OR ${table.cancelledAt} IS NULL`,
+      'ppi_terminal_exclusive',
+      sql`(
+        (${table.completedAt} IS NOT NULL)::int
+        + (${table.cancelledAt} IS NOT NULL)::int
+        + (${table.carriedOverAt} IS NOT NULL)::int
+      ) <= 1`,
     ),
   ],
 );
@@ -147,9 +159,14 @@ export const productionPlanMaterialItems = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     batchId: uuid('batch_id').notNull(),
+    planId: uuid('plan_id').notNull(), // Composite-FK integrity copy of production_plan_batches.plan_id
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be an active material line on the batch contract; material_type = manufactured_material
     quantity: numeric('quantity').notNull(),
+    completedQuantity: numeric('completed_quantity'), // @APP_CHECKED - Progress on this line; required when carried over; equals quantity when completed
     unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    carriedOverAt: timestamp('carried_over_at', { withTimezone: true }),
     notes: text('notes'),
   },
   (table) => [
@@ -159,14 +176,44 @@ export const productionPlanMaterialItems = pgTable(
       foreignColumns: [productionPlanBatches.id],
     }),
     foreignKey({
+      name: 'ppmi_batch_plan_fk',
+      columns: [table.batchId, table.planId],
+      foreignColumns: [productionPlanBatches.id, productionPlanBatches.planId],
+    }),
+    foreignKey({
       name: 'ppmi_contract_item_id_fk',
       columns: [table.contractItemId],
       foreignColumns: [contractItems.id],
     }),
     index('ppmi_batch_id_idx').on(table.batchId),
+    index('ppmi_plan_id_idx').on(table.planId),
     index('ppmi_contract_item_id_idx').on(table.contractItemId),
+    index('ppmi_completed_at_idx').on(table.completedAt),
+    index('ppmi_cancelled_at_idx').on(table.cancelledAt),
+    index('ppmi_carried_over_at_idx').on(table.carriedOverAt),
     unique('ppmi_batch_contract_item_unique').on(table.batchId, table.contractItemId),
     positiveQuantityCheck('ppmi_quantity_positive', table.quantity),
+    nonNegativeNullableQuantityCheck('ppmi_completed_quantity_non_negative', table.completedQuantity),
+    check(
+      'ppmi_completed_quantity_lte_quantity',
+      sql`${table.completedQuantity} IS NULL OR ${table.completedQuantity} <= ${table.quantity}`,
+    ),
+    check(
+      'ppmi_terminal_exclusive',
+      sql`(
+        (${table.completedAt} IS NOT NULL)::int
+        + (${table.cancelledAt} IS NOT NULL)::int
+        + (${table.carriedOverAt} IS NOT NULL)::int
+      ) <= 1`,
+    ),
+    check(
+      'ppmi_completed_qty_matches',
+      sql`${table.completedAt} IS NULL OR ${table.completedQuantity} = ${table.quantity}`,
+    ),
+    check(
+      'ppmi_carried_over_qty_set',
+      sql`${table.carriedOverAt} IS NULL OR ${table.completedQuantity} IS NOT NULL`,
+    ),
   ],
 );
 
@@ -230,6 +277,10 @@ export const productionPlanItemsRelations = relations(productionPlanItems, ({ on
     fields: [productionPlanItems.batchId],
     references: [productionPlanBatches.id],
   }),
+  plan: one(productionPlans, {
+    fields: [productionPlanItems.planId],
+    references: [productionPlans.id],
+  }),
   productUnit: one(productUnits, {
     fields: [productionPlanItems.productUnitId],
     references: [productUnits.id],
@@ -242,6 +293,10 @@ export const productionPlanMaterialItemsRelations = relations(productionPlanMate
   batch: one(productionPlanBatches, {
     fields: [productionPlanMaterialItems.batchId],
     references: [productionPlanBatches.id],
+  }),
+  plan: one(productionPlans, {
+    fields: [productionPlanMaterialItems.planId],
+    references: [productionPlans.id],
   }),
   contractItem: one(contractItems, {
     fields: [productionPlanMaterialItems.contractItemId],
