@@ -39,7 +39,7 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 - Manufactured-material quantities planned on the same contract batch as the units, with completed quantity recorded against the planned quantity
 - Unfinished unit or material work can be carried over to a later batch; the previous row stays for history
 - Progress notes and completion tracking per unit on the department plan
-- Product-unit `produced_at` is set manually; production plans do not write it
+- Product-unit `production_finished_at` is set manually; production plans do not write it
 
 ### Inventory & Warehouse
 

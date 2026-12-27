@@ -342,7 +342,7 @@ export class ContractsService {
                 id: true,
                 serialNumber: true,
                 supplierSerialNumber: true,
-                producedAt: true,
+                productionFinishedAt: true,
                 receivedAt: true,
                 deliveredAt: true,
                 installedAt: true,
@@ -536,7 +536,7 @@ export class ContractsService {
             serialNumber: unit.serialNumber,
             supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
             contractItemId: insertedItem.id,
-            producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
+            productionFinishedAt: unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null,
             createdBy: user.id,
           })),
         );
@@ -636,7 +636,7 @@ export class ContractsService {
     return await this.db.transaction(async (tx) => {
       const keptUnitsToUpdate: {
         id: string;
-        producedAt: Date | null;
+        productionFinishedAt: Date | null;
       }[] = [];
 
       for (const item of dto.items) {
@@ -648,11 +648,11 @@ export class ContractsService {
         for (const unit of item.units ?? []) {
           if (!unit.id) continue;
           const existingUnit = existingUnitById.get(unit.id)!;
-          const nextProducedAt = unit.producedAt ? new Date(unit.producedAt) : null;
-          if (sameInstant(existingUnit.producedAt, nextProducedAt)) continue;
+          const nextProductionFinishedAt = unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null;
+          if (sameInstant(existingUnit.productionFinishedAt, nextProductionFinishedAt)) continue;
           keptUnitsToUpdate.push({
             id: unit.id,
-            producedAt: nextProducedAt,
+            productionFinishedAt: nextProductionFinishedAt,
           });
         }
       }
@@ -670,7 +670,7 @@ export class ContractsService {
         await tx
           .update(productUnits)
           .set({
-            producedAt: unit.producedAt,
+            productionFinishedAt: unit.productionFinishedAt,
           })
           .where(eq(productUnits.id, unit.id));
       }
@@ -796,7 +796,7 @@ export class ContractsService {
                 serialNumber: unit.serialNumber,
                 supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
                 contractItemId: item.id!,
-                producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
+                productionFinishedAt: unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null,
                 createdBy: user.id,
               })),
             );
@@ -824,7 +824,7 @@ export class ContractsService {
             serialNumber: unit.serialNumber,
             supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
             contractItemId: insertedItem.id,
-            producedAt: unit.producedAt ? new Date(unit.producedAt) : null,
+            productionFinishedAt: unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null,
             createdBy: user.id,
           })),
         );
@@ -1326,7 +1326,7 @@ export class ContractsService {
                 id: true,
                 serialNumber: true,
                 supplierSerialNumber: true,
-                producedAt: true,
+                productionFinishedAt: true,
                 cancelledAt: true,
               },
             },
