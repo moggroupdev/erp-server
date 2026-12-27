@@ -1,0 +1,1 @@
+ALTER TABLE "product_dimensions" ADD CONSTRAINT "product_dimensions_product_measurements_unique" UNIQUE NULLS NOT DISTINCT("product_code","length","depth","diameter","height");
