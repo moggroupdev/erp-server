@@ -17,7 +17,7 @@ export const productUnits = pgTable(
     serialNumber: text('serial_number').notNull().unique(),
     supplierSerialNumber: text('supplier_serial_number').unique(), // For the imported products
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a product line
-    productionFinishedAt: timestamp('production_finished_at', { withTimezone: true }), // Manual production-complete timestamp; production plans do not write it. Legacy contract review create/update may set it
+    productionFinishedAt: timestamp('production_finished_at', { withTimezone: true }), // Set when the last open department plan item for the unit is completed; legacy contract review create/update may also set it
     // @CACHING_APP_SYNCED - Unit lifecycle timestamps derived from workflow child tables
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
     deliveredAt: timestamp('delivered_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from deliveries.completed_at via delivery_items

@@ -22,6 +22,7 @@ import { ContractsModule } from './modules/contracts/contracts.module';
 import { CustomerReceptionsModule } from './modules/customer-receptions/customer-receptions.module';
 import { CustomerReturnsModule } from './modules/customer-returns/customer-returns.module';
 import { ProductUnitsModule } from './modules/product-units/product-units.module';
+import { ProductionPlansModule } from './modules/production-plans/production-plans.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { MaterialsModule } from './modules/materials/materials.module';
 import { MmBomsModule } from './modules/mm-boms/mm-boms.module';
@@ -53,6 +54,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     CustomerReceptionsModule,
     CustomerReturnsModule,
     ProductUnitsModule,
+    ProductionPlansModule,
     CategoriesModule,
     MaterialsModule,
     MmBomsModule,

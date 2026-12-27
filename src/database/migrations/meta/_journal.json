@@ -827,6 +827,13 @@
       "when": 1798017063291,
       "tag": "0117_sudden_living_lightning",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1798364787784,
+      "tag": "0118_living_nightcrawler",
+      "breakpoints": true
     }
   ]
 }
