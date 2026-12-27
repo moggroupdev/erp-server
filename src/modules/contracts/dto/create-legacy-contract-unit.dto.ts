@@ -22,5 +22,5 @@ export class CreateLegacyContractUnitDto {
   @IsDateString()
   @IsOptional()
   @ApiPropertyOptional()
-  producedAt: string | null;
+  productionFinishedAt: string | null;
 }

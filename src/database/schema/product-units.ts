@@ -17,8 +17,8 @@ export const productUnits = pgTable(
     serialNumber: text('serial_number').notNull().unique(),
     supplierSerialNumber: text('supplier_serial_number').unique(), // For the imported products
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be a product line
+    productionFinishedAt: timestamp('production_finished_at', { withTimezone: true }), // Set when the last open department plan item for the unit is completed; legacy contract review create/update may also set it
     // @CACHING_APP_SYNCED - Unit lifecycle timestamps derived from workflow child tables
-    producedAt: timestamp('produced_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Set when the last production_plan_items row for this unit has completed_at
     receivedAt: timestamp('received_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from product_purchase_receipt_items when parent receipt received_at is set
     deliveredAt: timestamp('delivered_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from deliveries.completed_at via delivery_items
     installedAt: timestamp('installed_at', { withTimezone: true }), // @CACHING_APP_SYNCED - Derived from installations.completed_at via installation_items
@@ -39,7 +39,7 @@ export const productUnits = pgTable(
     }),
     index('product_units_contract_item_id_idx').on(table.contractItemId),
     index('product_units_created_at_idx').on(table.createdAt),
-    index('product_units_produced_at_idx').on(table.producedAt),
+    index('product_units_production_finished_at_idx').on(table.productionFinishedAt),
     index('product_units_received_at_idx').on(table.receivedAt),
     index('product_units_delivered_at_idx').on(table.deliveredAt),
     index('product_units_installed_at_idx').on(table.installedAt),

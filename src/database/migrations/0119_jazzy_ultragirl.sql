@@ -1,0 +1,1 @@
+ALTER TYPE "public"."permission" ADD VALUE 'update_legacy_contract_item' BEFORE 'cancel_contract';

@@ -10,6 +10,7 @@ import { ContractsService } from './contracts.service';
 import { CancelContractDto } from './dto/cancel-contract.dto';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
+import { UpdateLegacyContractLineDto } from './dto/update-legacy-contract-line.dto';
 import { ValidateLegacyContractDto } from './dto/validate-legacy-contract.dto';
 import { ValidateLegacyContractItemsDto } from './dto/validate-legacy-contract-items.dto';
 import {
@@ -93,6 +94,19 @@ export class ContractsController {
     @RequestUser() user: User,
   ) {
     return this.contractsService.updateLegacy(id, updateDto, user);
+  }
+
+  @Patch('legacy/:id/items/:itemId')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_LEGACY_CONTRACT_ITEM)
+  @ApiBearerAuth()
+  updateLegacyItem(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() updateDto: UpdateLegacyContractLineDto,
+    @RequestUser() user: User,
+  ) {
+    return this.contractsService.updateLegacyItem(id, itemId, updateDto, user);
   }
 
   @Post(':id/cancel')

@@ -18,6 +18,7 @@ import {
   materialUnitConversions,
   outsourcingOrders,
   outsourcingReceipts,
+  productionPlanBatches,
   productionPlanItems,
   productionPlans,
   suppliers,
@@ -500,7 +501,8 @@ export class MaterialsReportsService {
       .leftJoin(outsourcingSupplier, eq(receiptOutsourcingOrder.supplierId, outsourcingSupplier.id))
       .leftJoin(maintenanceOrders, eq(inventoryTransactions.maintenanceOrderId, maintenanceOrders.id))
       .leftJoin(productionPlanItems, eq(inventoryTransactions.productionPlanItemId, productionPlanItems.id))
-      .leftJoin(productionPlans, eq(productionPlanItems.planId, productionPlans.id))
+      .leftJoin(productionPlanBatches, eq(productionPlanItems.batchId, productionPlanBatches.id))
+      .leftJoin(productionPlans, eq(productionPlanBatches.planId, productionPlans.id))
       .leftJoin(contracts, eq(inventoryTransactions.contractId, contracts.id))
       .where(eq(inventoryTransactionItems.materialCode, materialCode))
       .orderBy(asc(inventoryTransactions.createdAt), asc(inventoryTransactions.code), asc(inventoryTransactionItems.id));

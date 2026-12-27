@@ -7,6 +7,9 @@ import {
   inventoryTransactions,
   materialPurchaseReceipts,
   materials,
+  productionPlanBatches,
+  productionPlanItems,
+  productionPlans,
 } from 'src/database/schema';
 import { INVENTORY_TRANSACTION_TYPES } from 'src/utils/constants';
 import { QueryParams, type MaterialUnit, type User } from 'src/utils/types';
@@ -38,7 +41,7 @@ const TRANSACTION_SOURCE_RELATIONS = {
     with: { outsourcingOrder: { columns: { id: true, code: true } } },
   },
   productionPlanItem: {
-    columns: { id: true, productionStage: true },
+    columns: { id: true, batchId: true },
     with: { productUnit: { columns: { id: true, serialNumber: true, contractItemId: true } } },
   },
   outsourcingOrder: { columns: { id: true, code: true } },
@@ -99,8 +102,16 @@ export class InventoryTransactionsService {
     if (!planItem) return transaction;
 
     const contractItem = await this.getContractForUnit(planItem.productUnit.contractItemId);
+    const productionSubDepartment = await this.getProductionSubDepartmentForPlanItem(planItem.id);
 
-    return { ...transaction, productionPlanItem: { ...planItem, productUnit: { ...planItem.productUnit, contractItem } } };
+    return {
+      ...transaction,
+      productionPlanItem: {
+        ...planItem,
+        productionSubDepartment,
+        productUnit: { ...planItem.productUnit, contractItem },
+      },
+    };
   }
 
   public async createFromMaterialPurchaseReceipt(
@@ -201,6 +212,18 @@ export class InventoryTransactionsService {
   }
 
   // ========================= PRIVATE METHODS =========================
+
+  private async getProductionSubDepartmentForPlanItem(planItemId: string) {
+    const [row] = await this.db
+      .select({ productionSubDepartment: productionPlans.productionSubDepartment })
+      .from(productionPlanItems)
+      .innerJoin(productionPlanBatches, eq(productionPlanItems.batchId, productionPlanBatches.id))
+      .innerJoin(productionPlans, eq(productionPlanBatches.planId, productionPlans.id))
+      .where(eq(productionPlanItems.id, planItemId))
+      .limit(1);
+
+    return row?.productionSubDepartment ?? null;
+  }
 
   private async getContractForUnit(contractItemId: string) {
     return (

@@ -17,7 +17,7 @@ const USER_COLUMNS = { id: true, name: true } as const;
 const CUSTOMER_COLUMNS = { id: true, code: true, name: true } as const;
 const CONTRACT_COLUMNS = { id: true, code: true, legacyNumber: true } as const;
 
-// Own columns exposed by the API. produced/received/delivered/installed stay hidden until their modules exist.
+// Own columns exposed by the API. productionFinished/received/delivered/installed stay hidden until their modules exist.
 const LIST_COLUMNS = {
   id: true,
   serialNumber: true,
