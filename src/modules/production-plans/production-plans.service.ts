@@ -371,6 +371,7 @@ export class ProductionPlansService {
         id: productUnits.id,
         serialNumber: productUnits.serialNumber,
         contractItemId: productUnits.contractItemId,
+        contractItemTitle: contractItems.title,
         productCode: products.code,
         productTitle: products.title,
         sourceType: products.sourceType,
@@ -402,27 +403,30 @@ export class ProductionPlansService {
         reviewNumber: contract.legacyNumber?.trim() || contract.code,
         customerName: contract.customerName,
       },
-      units: unitRows
-        .filter((row) => !occupyingUnitIds.has(row.id))
-        .map((row) => ({
-          id: row.id,
-          serialNumber: row.serialNumber,
-          contractItemId: row.contractItemId,
-          productCode: row.productCode,
-          productTitle: row.productTitle,
-          categoryId: row.categoryId,
-          categoryTitle: row.categoryTitle,
-        })),
+      units: unitRows.map((row) => ({
+        id: row.id,
+        serialNumber: row.serialNumber,
+        contractItemId: row.contractItemId,
+        contractItemTitle: row.contractItemTitle,
+        productCode: row.productCode,
+        productTitle: row.productTitle,
+        categoryId: row.categoryId,
+        categoryTitle: row.categoryTitle,
+        categoryLegacyCode: row.categoryLegacyCode,
+        alreadyPlanned: occupyingUnitIds.has(row.id),
+      })),
       materials: materialLines
         .map((line) => {
           const remainingBase = Math.max(0, line.quantityBase - (allocated.get(line.id) ?? 0));
           const remaining = remainingBase / line.lineFactor;
           return {
             contractItemId: line.id,
+            contractItemTitle: line.title,
             materialCode: line.materialCode,
             materialTitle: line.materialTitle,
             categoryId: line.categoryId,
             categoryTitle: line.categoryTitle,
+            categoryLegacyCode: line.categoryLegacyCode,
             unitOfMeasurementSelected: line.unitOfMeasurementSelected,
             remainingQuantity: remaining,
           };
@@ -928,6 +932,7 @@ export class ProductionPlansService {
     const lines = await this.db
       .select({
         id: contractItems.id,
+        title: contractItems.title,
         quantity: contractItems.quantity,
         unitOfMeasurementSelected: contractItems.unitOfMeasurementSelected,
         materialCode: materials.code,
@@ -936,6 +941,7 @@ export class ProductionPlansService {
         materialType: materials.materialType,
         categoryId: materialCategoryMains.id,
         categoryTitle: materialCategoryMains.title,
+        categoryLegacyCode: materialCategoryMains.legacyCode,
       })
       .from(contractItems)
       .innerJoin(materials, eq(contractItems.materialCode, materials.code))
