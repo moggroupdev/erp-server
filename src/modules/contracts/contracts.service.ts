@@ -38,6 +38,7 @@ import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { CreateLegacyContractItemDto } from './dto/create-legacy-contract-item.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
 import { UpdateLegacyContractItemDto } from './dto/update-legacy-contract-item.dto';
+import { UpdateLegacyContractLineDto } from './dto/update-legacy-contract-line.dto';
 import { ValidateLegacyContractDto } from './dto/validate-legacy-contract.dto';
 import { ValidateLegacyContractItemsDto } from './dto/validate-legacy-contract-items.dto';
 import {
@@ -848,6 +849,237 @@ export class ContractsService {
     });
   }
 
+  public async updateLegacyItem(id: string, itemId: string, dto: UpdateLegacyContractLineDto, user: User) {
+    const existing = await this.loadOpenLegacyForUpdate(id);
+    const existingItems = existing.items.filter((item) => item.cancelledAt == null);
+    const existingItem = existingItems.find((item) => item.id === itemId);
+    if (!existingItem) {
+      throw new NotFoundException(
+        translate(
+          `Contract review line ${itemId} does not belong to this contract review.`,
+          `بند مراجعة العقد ${itemId} لا ينتمي إلى مراجعة العقد هذه.`,
+        ),
+      );
+    }
+
+    if (existingItem.itemType !== dto.itemType) {
+      throw new BadRequestException(
+        translate(
+          `Contract review line ${itemId} cannot change item type.`,
+          `لا يمكن تغيير نوع بند مراجعة العقد ${itemId}.`,
+        ),
+      );
+    }
+
+    const item: UpdateLegacyContractItemDto = { ...dto, id: itemId };
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
+      await this.assertLegacyContractItems([item]);
+
+    if (isMaterialLine(item) && item.materialCode) {
+      const repeated = existingItems.some(
+        (row) => row.id !== itemId && row.itemType === LINE_ITEM_TYPES.MATERIAL && row.materialCode === item.materialCode,
+      );
+      if (repeated) {
+        throw new BadRequestException(
+          translate(
+            `Material ${item.materialCode} is repeated in this contract review.`,
+            `المادة ${item.materialCode} مكررة في مراجعة العقد هذه.`,
+          ),
+        );
+      }
+    }
+
+    if (isProductLine(item)) {
+      const existingUnits = existingItem.productUnits.filter((unit) => unit.cancelledAt == null);
+      const existingUnitById = new Map(existingUnits.map((unit) => [unit.id, unit]));
+      const payloadUnitIds = (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId);
+      this.assertUniqueIds(payloadUnitIds, 'unit');
+
+      for (const unit of item.units ?? []) {
+        if (!unit.id) continue;
+        if (!existingUnitById.has(unit.id)) {
+          throw new BadRequestException(
+            translate(
+              `Product unit ${unit.id} must stay on its current contract review line.`,
+              `يجب أن تبقى وحدة المنتج ${unit.id} على بند مراجعة العقد الحالي.`,
+            ),
+          );
+        }
+      }
+
+      this.assertKeptUnitSerialsUnchanged([existingItem], [item]);
+      await this.assertSerialsAvailable(serials, supplierSerials, undefined, payloadUnitIds);
+
+      if (existingItem.productDimensionId !== item.productDimensionId) {
+        const currentProduct = existingItem.productCode
+          ? await this.db.query.products.findFirst({
+              where: eq(products.code, existingItem.productCode),
+              columns: { sourceType: true },
+            })
+          : null;
+        const nextDimension = dimensionById.get(item.productDimensionId!);
+        const nextProduct = nextDimension ? productByCode.get(nextDimension.productCode) : null;
+        if (currentProduct && nextProduct && currentProduct.sourceType !== nextProduct.sourceType) {
+          throw new BadRequestException(
+            translate(
+              'The replacement product must keep the same source type.',
+              'يجب أن يبقى للمنتج البديل نفس نوع المصدر.',
+            ),
+          );
+        }
+      }
+    }
+
+    const existingActiveUnits = existingItem.productUnits
+      .filter((unit) => unit.cancelledAt == null)
+      .map((unit) => ({ ...unit, itemId: existingItem.id, productCode: existingItem.productCode }));
+    const keptUnitIds = new Set(
+      (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId),
+    );
+    const removedUnits = existingActiveUnits.filter((unit) => !keptUnitIds.has(unit.id));
+
+    await this.assertLegacyItemUpdateUnblocked({
+      contractId: id,
+      item,
+      existingItem,
+      removedUnits,
+    });
+
+    const nextActiveItems = existingItems.map((row) =>
+      row.id === itemId
+        ? { quantity: item.quantity, unitPrice: item.unitPrice ?? null }
+        : { quantity: toNumber(row.quantity), unitPrice: toNullableNumber(row.unitPrice) },
+    );
+    const totalAmount = legacyTotalAmount(nextActiveItems);
+
+    return await this.db.transaction(async (tx) => {
+      if (isProductLine(item)) {
+        const existingUnits = existingItem.productUnits.filter((unit) => unit.cancelledAt == null);
+        const existingUnitById = new Map(existingUnits.map((unit) => [unit.id, unit]));
+        const keptUnitsToUpdate: { id: string; productionFinishedAt: Date | null }[] = [];
+
+        for (const unit of item.units ?? []) {
+          if (!unit.id) continue;
+          const existingUnit = existingUnitById.get(unit.id)!;
+          const nextProductionFinishedAt = unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null;
+          if (sameInstant(existingUnit.productionFinishedAt, nextProductionFinishedAt)) continue;
+          keptUnitsToUpdate.push({
+            id: unit.id,
+            productionFinishedAt: nextProductionFinishedAt,
+          });
+        }
+
+        if (removedUnits.length > 0) {
+          await tx.delete(productUnits).where(
+            inArray(
+              productUnits.id,
+              removedUnits.map((unit) => unit.id),
+            ),
+          );
+        }
+
+        for (const unit of keptUnitsToUpdate) {
+          await tx
+            .update(productUnits)
+            .set({
+              productionFinishedAt: unit.productionFinishedAt,
+            })
+            .where(eq(productUnits.id, unit.id));
+        }
+      }
+
+      if (isMaterialLine(item)) {
+        const material = materialByCode.get(item.materialCode!);
+        if (!material) {
+          throw new NotFoundException(
+            translate(`Material ${item.materialCode} does not exist.`, `المادة ${item.materialCode} غير موجودة.`),
+          );
+        }
+
+        const nextTitle = item.title ?? null;
+        const nextNotes = item.notes ?? null;
+        const nextPrice = item.unitPrice ?? null;
+        const changed =
+          existingItem.materialCode !== item.materialCode ||
+          existingItem.unitOfMeasurementSelected !== item.unitOfMeasurementSelected ||
+          (existingItem.title ?? null) !== nextTitle ||
+          (existingItem.notes ?? null) !== nextNotes ||
+          toNullableNumber(existingItem.unitPrice) !== nextPrice ||
+          toNumber(existingItem.quantity) !== item.quantity;
+        if (changed) {
+          await tx
+            .update(contractItems)
+            .set({
+              materialCode: item.materialCode!,
+              unitOfMeasurementSelected: item.unitOfMeasurementSelected!,
+              title: nextTitle,
+              notes: nextNotes,
+              unitPrice: nextPrice,
+              quantity: item.quantity,
+            })
+            .where(eq(contractItems.id, itemId));
+        }
+      } else {
+        const dimension = dimensionById.get(item.productDimensionId!);
+        if (!dimension) {
+          throw new NotFoundException(
+            translate(
+              `Product dimension with ID ${item.productDimensionId} does not exist.`,
+              `لا يوجد مقاس منتج بالمعرف ${item.productDimensionId}.`,
+            ),
+          );
+        }
+        const product = productByCode.get(dimension.productCode);
+        const imported = product?.sourceType === PRODUCT_SOURCE_TYPES.IMPORTED;
+        const units = item.units ?? [];
+        const nextTitle = item.title ?? null;
+        const nextNotes = item.notes ?? null;
+        const nextPrice = item.unitPrice ?? null;
+        const changed =
+          existingItem.productDimensionId !== item.productDimensionId ||
+          existingItem.productCode !== dimension.productCode ||
+          (existingItem.title ?? null) !== nextTitle ||
+          (existingItem.notes ?? null) !== nextNotes ||
+          toNullableNumber(existingItem.unitPrice) !== nextPrice ||
+          toNumber(existingItem.quantity) !== item.quantity;
+        if (changed) {
+          await tx
+            .update(contractItems)
+            .set({
+              productDimensionId: item.productDimensionId!,
+              productCode: dimension.productCode,
+              title: nextTitle,
+              notes: nextNotes,
+              unitPrice: nextPrice,
+              quantity: item.quantity,
+            })
+            .where(eq(contractItems.id, itemId));
+        }
+
+        const newUnits = units.filter((unit) => !unit.id);
+        if (newUnits.length > 0) {
+          await tx.insert(productUnits).values(
+            newUnits.map((unit) => ({
+              serialNumber: unit.serialNumber,
+              supplierSerialNumber: imported ? unit.supplierSerialNumber : null,
+              contractItemId: itemId,
+              productionFinishedAt: unit.productionFinishedAt ? new Date(unit.productionFinishedAt) : null,
+              createdBy: user.id,
+            })),
+          );
+        }
+      }
+
+      const [contract] = await tx
+        .update(contracts)
+        .set({ totalAmount })
+        .where(eq(contracts.id, id))
+        .returning();
+
+      return contract;
+    });
+  }
+
   public async cancel(id: string, dto: CancelContractDto, user: User) {
     const existing = await this.db.query.contracts.findFirst({
       where: eq(contracts.id, id),
@@ -1247,8 +1479,14 @@ export class ContractsService {
     return { dimensionById, productByCode, materialByCode, serials, supplierSerials };
   }
 
-  private async assertSerialsAvailable(serials: string[], supplierSerials: string[], excludeContractId?: string) {
-    const excludeUnitIds = excludeContractId ? await this.activeUnitIdsOfContract(excludeContractId) : [];
+  private async assertSerialsAvailable(
+    serials: string[],
+    supplierSerials: string[],
+    excludeContractId?: string,
+    excludeUnitIdsInput?: string[],
+  ) {
+    const excludeUnitIds =
+      excludeUnitIdsInput ?? (excludeContractId ? await this.activeUnitIdsOfContract(excludeContractId) : []);
     const excludeOwn = excludeUnitIds.length > 0 ? notInArray(productUnits.id, excludeUnitIds) : undefined;
 
     if (serials.length > 0) {
@@ -1640,6 +1878,87 @@ export class ContractsService {
           ),
         );
       }
+    }
+  }
+
+  private async assertLegacyItemUpdateUnblocked({
+    contractId,
+    item,
+    existingItem,
+    removedUnits,
+  }: {
+    contractId: string;
+    item: UpdateLegacyContractItemDto;
+    existingItem: {
+      id: string;
+      itemType: LineItemType;
+      productCode: string | null;
+      materialCode: string | null;
+      unitOfMeasurementSelected: MaterialUnit | null;
+      quantity: string | number;
+    };
+    removedUnits: { id: string; serialNumber: string; itemId: string }[];
+  }) {
+    const referencedUnitIds = await this.referencedProductUnitIds(removedUnits.map((unit) => unit.id));
+    for (const unit of removedUnits) {
+      if (referencedUnitIds.has(unit.id)) {
+        throw new ConflictException(
+          translate(
+            `Serial number ${unit.serialNumber} cannot be removed because it is used in a later workflow.`,
+            `لا يمكن حذف الرقم التسلسلي ${unit.serialNumber} لأنه مستخدم في إجراء لاحق.`,
+          ),
+        );
+      }
+    }
+
+    if (!isMaterialLine(item) || !item.materialCode || !existingItem.materialCode) return;
+
+    const materialIdentityChanged = existingItem.materialCode !== item.materialCode;
+    if (materialIdentityChanged) {
+      const referencedItemIds = await this.referencedContractItemIds([existingItem.id]);
+      if (referencedItemIds.has(existingItem.id)) {
+        throw new ConflictException(
+          translate(
+            `Line ${lineLabel(existingItem)} cannot change material because it is used in a later workflow.`,
+            `لا يمكن تغيير مادة البند ${lineLabel(existingItem)} لأنها مستخدمة في إجراء لاحق.`,
+          ),
+        );
+      }
+    }
+
+    const netIssued = await this.netIssuedByMaterial(contractId);
+    const materialByCode = await this.loadLegacyItemMaterials(
+      [item.materialCode, existingItem.materialCode].filter(Boolean),
+    );
+
+    if (materialIdentityChanged) {
+      const issuedOld = netIssued.get(existingItem.materialCode) ?? 0;
+      if (issuedOld > 0) {
+        throw new ConflictException(
+          translate(
+            `Line ${lineLabel(existingItem)} cannot change material while ${issuedOld} base units are still issued.`,
+            `لا يمكن تغيير مادة البند ${lineLabel(existingItem)} بينما ما زال ${issuedOld} من وحدات الأساس مصروفاً.`,
+          ),
+        );
+      }
+    }
+
+    const material = materialByCode.get(item.materialCode);
+    if (!material) return;
+    const factor = resolveConversionFactor(
+      item.unitOfMeasurementSelected!,
+      material.unitOfMeasurement,
+      material.unitConversions,
+    );
+    const orderedBase = toBaseQuantity(item.quantity, factor);
+    const issued = netIssued.get(item.materialCode) ?? 0;
+    if (orderedBase + 1e-9 < issued) {
+      throw new ConflictException(
+        translate(
+          `Line ${lineLabel(item)} quantity cannot go below the ${issued} base units already issued.`,
+          `لا يمكن أن تقل كمية البند ${lineLabel(item)} عن ${issued} من وحدات الأساس المصروفة بالفعل.`,
+        ),
+      );
     }
   }
 
