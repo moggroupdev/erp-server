@@ -257,9 +257,18 @@ export class ProductionPlansService {
               id: productUnits.id,
               serialNumber: productUnits.serialNumber,
               productionFinishedAt: productUnits.productionFinishedAt,
-              cancelledAt: productUnits.cancelledAt,
+              contractItemId: productUnits.contractItemId,
+              contractItemTitle: contractItems.title,
+              productDimension: {
+                length: productDimensions.length,
+                depth: productDimensions.depth,
+                diameter: productDimensions.diameter,
+                height: productDimensions.height,
+              },
             })
             .from(productUnits)
+            .innerJoin(contractItems, eq(productUnits.contractItemId, contractItems.id))
+            .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
             .where(inArray(productUnits.id, unitIds));
     const unitById = new Map(units.map((unit) => [unit.id, unit]));
 
@@ -285,10 +294,14 @@ export class ProductionPlansService {
           productUnitId: item.productUnitId,
           serialNumber: unit?.serialNumber ?? '',
           productionFinishedAt: unit?.productionFinishedAt ?? null,
+          contractItemId: unit?.contractItemId ?? '',
+          contractItemTitle: unit?.contractItemTitle ?? null,
+          productDimension: unit?.productDimension ?? null,
           productTitle: meta?.productTitle ?? '',
           productCode: meta?.productCode ?? '',
           categoryId: meta?.categoryId ?? '',
           categoryTitle: meta?.column.title ?? '',
+          categoryLegacyCode: meta?.column.legacyCode ?? '',
           completedAt: item.completedAt,
           cancelledAt: item.cancelledAt,
           carriedOverAt: item.carriedOverAt,
@@ -300,10 +313,12 @@ export class ProductionPlansService {
         return {
           id: item.id,
           contractItemId: item.contractItemId,
+          contractItemTitle: meta?.contractItemTitle ?? null,
           materialCode: meta?.materialCode ?? '',
           materialTitle: meta?.materialTitle ?? '',
           categoryId: meta?.categoryId ?? '',
           categoryTitle: meta?.column.title ?? '',
+          categoryLegacyCode: meta?.column.legacyCode ?? '',
           quantity: toNumber(item.quantity),
           completedQuantity: item.completedQuantity == null ? null : toNumber(item.completedQuantity),
           unitOfMeasurementSelected: item.unitOfMeasurementSelected,
@@ -905,6 +920,7 @@ export class ProductionPlansService {
       {
         categoryId: string;
         column: CategoryColumn;
+        contractItemTitle: string | null;
         materialCode: string;
         materialTitle: string;
       }
@@ -914,6 +930,7 @@ export class ProductionPlansService {
     const rows = await this.db
       .select({
         contractItemId: contractItems.id,
+        contractItemTitle: contractItems.title,
         materialCode: materials.code,
         materialTitle: materials.title,
         categoryId: materialCategoryMains.id,
@@ -930,6 +947,7 @@ export class ProductionPlansService {
       map.set(row.contractItemId, {
         categoryId: row.categoryId,
         column: { id: row.categoryId, title: row.categoryTitle, legacyCode: row.categoryLegacyCode },
+        contractItemTitle: row.contractItemTitle,
         materialCode: row.materialCode,
         materialTitle: row.materialTitle,
       });
