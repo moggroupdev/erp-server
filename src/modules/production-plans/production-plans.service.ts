@@ -225,8 +225,12 @@ export class ProductionPlansService {
         );
       }
 
-      const totalCount = children.filter(isCounted).length;
-      const completedCount = children.filter((row) => row.completedAt).length;
+      // Sum of the row's own cells. Material quantities are added as entered, whatever their unit.
+      const grandTotal = { completed: 0, total: 0 };
+      for (const part of [...products.values(), ...materialsProgress.values()].flat()) {
+        grandTotal.completed += part.completed;
+        grandTotal.total += part.total;
+      }
 
       return {
         id: batch.id,
@@ -237,7 +241,7 @@ export class ProductionPlansService {
         customerName: batch.contract.customer.name,
         plannedDeliveryDate: batch.plannedDeliveryDate,
         weekNumber: batch.plannedDeliveryDate ? saturdayWeekNumber(batch.plannedDeliveryDate) : null,
-        completedPercent: totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100),
+        completedPercent: grandTotal.total === 0 ? 0 : Math.round((grandTotal.completed / grandTotal.total) * 100),
         notes: batch.notes,
         currentAction: batch.currentAction,
         state,
@@ -247,7 +251,7 @@ export class ProductionPlansService {
           batch.plannedDeliveryDate < today,
         products: Object.fromEntries(products),
         materials: Object.fromEntries(materialsProgress),
-        grandTotal: { completed: completedCount, total: totalCount },
+        grandTotal,
       };
     });
 
