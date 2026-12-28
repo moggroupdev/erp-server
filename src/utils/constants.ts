@@ -185,6 +185,24 @@ export const PRODUCT_UNIT_STATES = Object.fromEntries(
   [K in Uppercase<(typeof PRODUCT_UNIT_STATE_VALUES)[number]>]: Lowercase<K>;
 };
 
+// ==================== PRODUCTION_PLAN_BATCH_STATUSES ====================
+// Derived (not a DB enum): board filter computed from the batch and its rows. `overdue` is a subset of `open`.
+
+export const PRODUCTION_PLAN_BATCH_STATUS_FILTER_VALUES = [
+  'open',
+  'overdue',
+  'completed',
+  'carried_over',
+  'cancelled',
+  'all',
+] as const;
+
+export const PRODUCTION_PLAN_BATCH_STATUS_FILTERS = Object.fromEntries(
+  PRODUCTION_PLAN_BATCH_STATUS_FILTER_VALUES.map((status) => [status.toUpperCase(), status]),
+) as {
+  [K in Uppercase<(typeof PRODUCTION_PLAN_BATCH_STATUS_FILTER_VALUES)[number]>]: Lowercase<K>;
+};
+
 // ==================== WARRANTY_STATUSES ====================
 // Derived (not a DB enum): computed from product_units.warranty_started_at.
 

@@ -24,7 +24,7 @@ export class ProductionPlansController {
   @AllowedPermission(PERMISSIONS.READ_PRODUCTION_PLANS)
   @ApiBearerAuth()
   getBoard(@Query() query: ProductionPlanBoardQueryDto, @RequestUser() user: User) {
-    return this.productionPlansService.getBoard(query.department, user);
+    return this.productionPlansService.getBoard(query, user);
   }
 
   @Get('eligible')

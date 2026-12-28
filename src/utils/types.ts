@@ -15,6 +15,7 @@ import {
   INQUIRY_STATUS_VALUES,
   PERMISSION_VALUES,
   PRODUCT_UNIT_STATE_VALUES,
+  PRODUCTION_PLAN_BATCH_STATUS_FILTER_VALUES,
   WARRANTY_STATUS_VALUES,
   PRICE_OUTLIER_CAUSE_VALUES,
   AVERAGE_PRICE_GAP_CAUSE_VALUES,
@@ -56,6 +57,9 @@ export type JwtPayload = { id: string; type: TokenType };
 export type Permission = (typeof PERMISSION_VALUES)[number];
 
 export type ProductUnitState = (typeof PRODUCT_UNIT_STATE_VALUES)[number];
+
+export type ProductionPlanBatchStatusFilter = (typeof PRODUCTION_PLAN_BATCH_STATUS_FILTER_VALUES)[number];
+export type ProductionPlanBatchState = Exclude<ProductionPlanBatchStatusFilter, 'overdue' | 'all'>;
 
 export type WarrantyStatus = (typeof WARRANTY_STATUS_VALUES)[number];
 
