@@ -17,6 +17,7 @@ import {
   materialUnitConversions,
   productCategoryMains,
   productCategorySubs,
+  productDimensions,
   productionPlanBatches,
   productionPlanItems,
   productionPlanMaterialItems,
@@ -372,6 +373,12 @@ export class ProductionPlansService {
         serialNumber: productUnits.serialNumber,
         contractItemId: productUnits.contractItemId,
         contractItemTitle: contractItems.title,
+        productDimension: {
+          length: productDimensions.length,
+          depth: productDimensions.depth,
+          diameter: productDimensions.diameter,
+          height: productDimensions.height,
+        },
         productCode: products.code,
         productTitle: products.title,
         sourceType: products.sourceType,
@@ -381,6 +388,7 @@ export class ProductionPlansService {
       })
       .from(productUnits)
       .innerJoin(contractItems, eq(productUnits.contractItemId, contractItems.id))
+      .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
       .innerJoin(products, eq(contractItems.productCode, products.code))
       .innerJoin(productCategorySubs, eq(products.subCategoryId, productCategorySubs.id))
       .innerJoin(productCategoryMains, eq(productCategorySubs.mainCategoryId, productCategoryMains.id))
@@ -408,6 +416,7 @@ export class ProductionPlansService {
         serialNumber: row.serialNumber,
         contractItemId: row.contractItemId,
         contractItemTitle: row.contractItemTitle,
+        productDimension: row.productDimension,
         productCode: row.productCode,
         productTitle: row.productTitle,
         categoryId: row.categoryId,
