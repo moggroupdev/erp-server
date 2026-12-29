@@ -1,4 +1,21 @@
-import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  not,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import {
   BadRequestException,
   ConflictException,
@@ -17,6 +34,7 @@ import {
   materialUnitConversions,
   productCategoryMains,
   productCategorySubs,
+  productDimensions,
   productionPlanBatches,
   productionPlanItems,
   productionPlanMaterialItems,
@@ -29,11 +47,19 @@ import {
   MATERIAL_TYPES,
   MATERIAL_UNITS,
   PRODUCT_SOURCE_TYPES,
+  PRODUCTION_PLAN_BATCH_STATUS_FILTERS,
 } from 'src/utils/constants';
 import { resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
 import { translate } from 'src/utils/i18n/translate';
 import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
-import { type MaterialUnit, type ProductionSubDepartment, type User } from 'src/utils/types';
+import {
+  type MaterialUnit,
+  type ProductionPlanBatchState,
+  type ProductionPlanBatchStatusFilter,
+  type ProductionSubDepartment,
+  type User,
+} from 'src/utils/types';
+import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { CancelProductionPlanBatchDto } from './dto/cancel-production-plan-batch.dto';
 import { CarryOverProductionPlanBatchDto } from './dto/carry-over-production-plan-batch.dto';
 import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch.dto';
@@ -44,8 +70,8 @@ const QTY_EPSILON = 1e-9;
 
 type Tx = Parameters<Parameters<DrizzleDB['transaction']>[0]>[0];
 
-type QtyPart = { unit: MaterialUnit; quantity: number };
-type QtyCell = { quantity: number | null; unit: MaterialUnit | null; parts: QtyPart[] | null };
+/** Completed over planned quantity for one unit of measurement. */
+type ProgressPart = { unit: MaterialUnit; completed: number; total: number };
 type CategoryColumn = { id: string; title: string; legacyCode: string };
 
 type UnitConversion = { unit: MaterialUnit; conversionFactorToBase: number };
@@ -58,10 +84,17 @@ function isOpen(row: { completedAt: Date | null; cancelledAt: Date | null; carri
   return row.completedAt == null && row.cancelledAt == null && row.carriedOverAt == null;
 }
 
-function isClosed(row: { completedAt: Date | null; cancelledAt: Date | null; carriedOverAt: Date | null }) {
-  return !isOpen(row);
+/** Must agree with `batchStatusCondition`, which applies the same rules in SQL. */
+function deriveBatchState(
+  batch: { cancelledAt: Date | null },
+  children: { completedAt: Date | null; cancelledAt: Date | null; carriedOverAt: Date | null }[],
+): ProductionPlanBatchState {
+  if (batch.cancelledAt) return PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED;
+  if (children.some(isOpen)) return PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN;
+  if (children.some((row) => row.completedAt)) return PRODUCTION_PLAN_BATCH_STATUS_FILTERS.COMPLETED;
+  if (children.some((row) => row.carriedOverAt)) return PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CARRIED_OVER;
+  return PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED;
 }
-
 function startOfToday() {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -84,22 +117,23 @@ function saturdayWeekNumber(date: Date): number {
   return Math.floor((saturday.getTime() - firstSaturday.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1;
 }
 
-function toQty(partsByUnit: Map<MaterialUnit, number>): QtyCell {
-  const parts = [...partsByUnit.entries()]
-    .filter(([, quantity]) => quantity !== 0)
-    .map(([unit, quantity]) => ({ unit, quantity }))
-    .sort((a, b) => a.unit.localeCompare(b.unit));
-
-  if (parts.length === 0) return { quantity: 0, unit: MATERIAL_UNITS.COUNT, parts: null };
-  if (parts.length === 1) return { quantity: parts[0].quantity, unit: parts[0].unit, parts: null };
-  return { quantity: null, unit: null, parts };
+function addProgress(
+  target: Map<string, ProgressPart[]>,
+  categoryId: string,
+  unit: MaterialUnit,
+  completed: number,
+  total: number,
+) {
+  const parts = target.get(categoryId) ?? [];
+  const existing = parts.find((part) => part.unit === unit);
+  if (existing) {
+    existing.completed += completed;
+    existing.total += total;
+  } else {
+    parts.push({ unit, completed, total });
+  }
+  target.set(categoryId, parts);
 }
-
-function addQty(target: Map<MaterialUnit, number>, unit: MaterialUnit, quantity: number) {
-  if (quantity === 0) return;
-  target.set(unit, (target.get(unit) ?? 0) + quantity);
-}
-
 function allocatedMaterialQuantity(row: {
   quantity: string | number;
   completedQuantity: string | number | null;
@@ -119,10 +153,25 @@ export class ProductionPlansService {
     private readonly materialUnitValidationService: MaterialUnitValidationService,
   ) {}
 
-  public async getBoard(department: ProductionSubDepartment, user: User) {
+  public async getBoard(query: ProductionPlanBoardQueryDto, user: User) {
+    const { department, status = PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN, from, to } = query;
     const plan = await this.ensurePlan(department, user);
+    const today = startOfToday();
+
+    const matchingBatchIds = this.db
+      .select({ id: productionPlanBatches.id })
+      .from(productionPlanBatches)
+      .where(
+        and(
+          eq(productionPlanBatches.planId, plan.id),
+          this.batchStatusCondition(status, today),
+          from ? gte(productionPlanBatches.plannedDeliveryDate, new Date(from)) : undefined,
+          to ? lte(productionPlanBatches.plannedDeliveryDate, new Date(to)) : undefined,
+        ),
+      );
+
     const batches = await this.db.query.productionPlanBatches.findMany({
-      where: and(eq(productionPlanBatches.planId, plan.id), isNull(productionPlanBatches.cancelledAt)),
+      where: inArray(productionPlanBatches.id, matchingBatchIds),
       with: {
         contract: {
           columns: { id: true, code: true, legacyNumber: true },
@@ -134,15 +183,8 @@ export class ProductionPlansService {
       orderBy: [asc(productionPlanBatches.plannedDeliveryDate), asc(productionPlanBatches.createdAt)],
     });
 
-    const remainingBatches = batches.filter((batch) => {
-      const children = [...batch.items, ...batch.materialItems];
-      return children.some((row) => isOpen(row));
-    });
-
-    const unitIds = [...new Set(remainingBatches.flatMap((batch) => batch.items.map((item) => item.productUnitId)))];
-    const contractItemIds = [
-      ...new Set(remainingBatches.flatMap((batch) => batch.materialItems.map((item) => item.contractItemId))),
-    ];
+    const unitIds = [...new Set(batches.flatMap((batch) => batch.items.map((item) => item.productUnitId)))];
+    const contractItemIds = [...new Set(batches.flatMap((batch) => batch.materialItems.map((item) => item.contractItemId)))];
 
     const unitMeta = await this.loadUnitCategories(unitIds);
     const materialMeta = await this.loadMaterialCategories(contractItemIds);
@@ -150,49 +192,45 @@ export class ProductionPlansService {
     const productColumns = new Map<string, CategoryColumn>();
     const materialColumns = new Map<string, CategoryColumn>();
 
-    const today = startOfToday();
-    const rows = remainingBatches.map((batch) => {
-      const productsByCategory = new Map<string, number>();
-      const materialsByCategory = new Map<string, Map<MaterialUnit, number>>();
-      let productsTotal = 0;
-      const materialsTotalParts = new Map<MaterialUnit, number>();
-      let closedCount = 0;
-      const itemCount = batch.items.length + batch.materialItems.length;
+    const rows = batches.map((batch) => {
+      const children = [...batch.items, ...batch.materialItems];
+      const state = deriveBatchState(batch, children);
+      // Cancelled and carried-over rows are no longer this batch's work, so they leave the total.
+      // When nothing else is left, they are counted so the row still shows what was planned.
+      const countsAllRows =
+        state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED ||
+        state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CARRIED_OVER;
+      const isCounted = (row: (typeof children)[number]) => countsAllRows || isOpen(row) || row.completedAt != null;
+
+      const products = new Map<string, ProgressPart[]>();
+      const materialsProgress = new Map<string, ProgressPart[]>();
 
       for (const item of batch.items) {
-        if (isClosed(item)) closedCount += 1;
-        if (!isOpen(item)) continue;
         const meta = unitMeta.get(item.productUnitId);
-        if (!meta) continue;
+        if (!meta || !isCounted(item)) continue;
         productColumns.set(meta.categoryId, meta.column);
-        productsByCategory.set(meta.categoryId, (productsByCategory.get(meta.categoryId) ?? 0) + 1);
-        productsTotal += 1;
+        addProgress(products, meta.categoryId, MATERIAL_UNITS.COUNT, item.completedAt ? 1 : 0, 1);
       }
 
       for (const item of batch.materialItems) {
-        if (isClosed(item)) closedCount += 1;
-        if (!isOpen(item)) continue;
         const meta = materialMeta.get(item.contractItemId);
-        if (!meta) continue;
+        if (!meta || !isCounted(item)) continue;
         materialColumns.set(meta.categoryId, meta.column);
-        const remaining = Math.max(0, toNumber(item.quantity) - toNumber(item.completedQuantity));
-        const categoryParts = materialsByCategory.get(meta.categoryId) ?? new Map<MaterialUnit, number>();
-        addQty(categoryParts, item.unitOfMeasurementSelected, remaining);
-        materialsByCategory.set(meta.categoryId, categoryParts);
-        addQty(materialsTotalParts, item.unitOfMeasurementSelected, remaining);
+        addProgress(
+          materialsProgress,
+          meta.categoryId,
+          item.unitOfMeasurementSelected,
+          toNumber(item.completedQuantity),
+          toNumber(item.quantity),
+        );
       }
 
-      const products: Record<string, QtyCell> = {};
-      for (const [categoryId, quantity] of productsByCategory) {
-        products[categoryId] = { quantity, unit: MATERIAL_UNITS.COUNT, parts: null };
+      // Sum of the row's own cells. Material quantities are added as entered, whatever their unit.
+      const grandTotal = { completed: 0, total: 0 };
+      for (const part of [...products.values(), ...materialsProgress.values()].flat()) {
+        grandTotal.completed += part.completed;
+        grandTotal.total += part.total;
       }
-      const materialsQty: Record<string, QtyCell> = {};
-      for (const [categoryId, parts] of materialsByCategory) {
-        materialsQty[categoryId] = toQty(parts);
-      }
-
-      const overdue =
-        batch.plannedDeliveryDate != null && batch.plannedDeliveryDate < today && [...batch.items, ...batch.materialItems].some(isOpen);
 
       return {
         id: batch.id,
@@ -203,15 +241,17 @@ export class ProductionPlansService {
         customerName: batch.contract.customer.name,
         plannedDeliveryDate: batch.plannedDeliveryDate,
         weekNumber: batch.plannedDeliveryDate ? saturdayWeekNumber(batch.plannedDeliveryDate) : null,
-        deliveredPercent: itemCount === 0 ? 0 : Math.round((closedCount / itemCount) * 100),
+        completedPercent: grandTotal.total === 0 ? 0 : Math.round((grandTotal.completed / grandTotal.total) * 100),
         notes: batch.notes,
         currentAction: batch.currentAction,
-        overdue,
-        products,
-        productsTotal: { quantity: productsTotal, unit: MATERIAL_UNITS.COUNT, parts: null } satisfies QtyCell,
-        materials: materialsQty,
-        materialsTotal: toQty(materialsTotalParts),
-        grandTotal: [...batch.items, ...batch.materialItems].filter(isOpen).length,
+        state,
+        overdue:
+          state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN &&
+          batch.plannedDeliveryDate != null &&
+          batch.plannedDeliveryDate < today,
+        products: Object.fromEntries(products),
+        materials: Object.fromEntries(materialsProgress),
+        grandTotal,
       };
     });
 
@@ -225,7 +265,6 @@ export class ProductionPlansService {
       rows,
     };
   }
-
   public async getBatch(id: string) {
     const batch = await this.db.query.productionPlanBatches.findFirst({
       where: eq(productionPlanBatches.id, id),
@@ -256,9 +295,18 @@ export class ProductionPlansService {
               id: productUnits.id,
               serialNumber: productUnits.serialNumber,
               productionFinishedAt: productUnits.productionFinishedAt,
-              cancelledAt: productUnits.cancelledAt,
+              contractItemId: productUnits.contractItemId,
+              contractItemTitle: contractItems.title,
+              productDimension: {
+                length: productDimensions.length,
+                depth: productDimensions.depth,
+                diameter: productDimensions.diameter,
+                height: productDimensions.height,
+              },
             })
             .from(productUnits)
+            .innerJoin(contractItems, eq(productUnits.contractItemId, contractItems.id))
+            .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
             .where(inArray(productUnits.id, unitIds));
     const unitById = new Map(units.map((unit) => [unit.id, unit]));
 
@@ -284,10 +332,14 @@ export class ProductionPlansService {
           productUnitId: item.productUnitId,
           serialNumber: unit?.serialNumber ?? '',
           productionFinishedAt: unit?.productionFinishedAt ?? null,
+          contractItemId: unit?.contractItemId ?? '',
+          contractItemTitle: unit?.contractItemTitle ?? null,
+          productDimension: unit?.productDimension ?? null,
           productTitle: meta?.productTitle ?? '',
           productCode: meta?.productCode ?? '',
           categoryId: meta?.categoryId ?? '',
           categoryTitle: meta?.column.title ?? '',
+          categoryLegacyCode: meta?.column.legacyCode ?? '',
           completedAt: item.completedAt,
           cancelledAt: item.cancelledAt,
           carriedOverAt: item.carriedOverAt,
@@ -299,10 +351,12 @@ export class ProductionPlansService {
         return {
           id: item.id,
           contractItemId: item.contractItemId,
+          contractItemTitle: meta?.contractItemTitle ?? null,
           materialCode: meta?.materialCode ?? '',
           materialTitle: meta?.materialTitle ?? '',
           categoryId: meta?.categoryId ?? '',
           categoryTitle: meta?.column.title ?? '',
+          categoryLegacyCode: meta?.column.legacyCode ?? '',
           quantity: toNumber(item.quantity),
           completedQuantity: item.completedQuantity == null ? null : toNumber(item.completedQuantity),
           unitOfMeasurementSelected: item.unitOfMeasurementSelected,
@@ -372,6 +426,12 @@ export class ProductionPlansService {
         serialNumber: productUnits.serialNumber,
         contractItemId: productUnits.contractItemId,
         contractItemTitle: contractItems.title,
+        productDimension: {
+          length: productDimensions.length,
+          depth: productDimensions.depth,
+          diameter: productDimensions.diameter,
+          height: productDimensions.height,
+        },
         productCode: products.code,
         productTitle: products.title,
         sourceType: products.sourceType,
@@ -381,6 +441,7 @@ export class ProductionPlansService {
       })
       .from(productUnits)
       .innerJoin(contractItems, eq(productUnits.contractItemId, contractItems.id))
+      .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
       .innerJoin(products, eq(contractItems.productCode, products.code))
       .innerJoin(productCategorySubs, eq(products.subCategoryId, productCategorySubs.id))
       .innerJoin(productCategoryMains, eq(productCategorySubs.mainCategoryId, productCategoryMains.id))
@@ -408,6 +469,7 @@ export class ProductionPlansService {
         serialNumber: row.serialNumber,
         contractItemId: row.contractItemId,
         contractItemTitle: row.contractItemTitle,
+        productDimension: row.productDimension,
         productCode: row.productCode,
         productTitle: row.productTitle,
         categoryId: row.categoryId,
@@ -797,6 +859,44 @@ export class ProductionPlansService {
     return { id: productUnitId, productionFinishedAt: null };
   }
 
+  /** SQL form of `deriveBatchState`, for a query selecting from `production_plan_batches`. */
+  private batchStatusCondition(status: ProductionPlanBatchStatusFilter, today: Date): SQL | undefined {
+    type ChildTable = typeof productionPlanItems | typeof productionPlanMaterialItems;
+    const hasChild = (condition: (table: ChildTable) => SQL | undefined) =>
+      or(
+        ...[productionPlanItems, productionPlanMaterialItems].map((table) =>
+          exists(
+            this.db
+              .select({ one: sql`1` })
+              .from(table)
+              .where(and(eq(table.batchId, productionPlanBatches.id), condition(table))),
+          ),
+        ),
+      )!;
+
+    const notCancelled = isNull(productionPlanBatches.cancelledAt);
+    const hasOpen = hasChild((table) =>
+      and(isNull(table.completedAt), isNull(table.cancelledAt), isNull(table.carriedOverAt)),
+    );
+    const hasCompleted = hasChild((table) => isNotNull(table.completedAt));
+    const hasCarriedOver = hasChild((table) => isNotNull(table.carriedOverAt));
+
+    switch (status) {
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN:
+        return and(notCancelled, hasOpen);
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OVERDUE:
+        return and(notCancelled, hasOpen, lt(productionPlanBatches.plannedDeliveryDate, today));
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.COMPLETED:
+        return and(notCancelled, not(hasOpen), hasCompleted);
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CARRIED_OVER:
+        return and(notCancelled, not(hasOpen), not(hasCompleted), hasCarriedOver);
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED:
+        return or(isNotNull(productionPlanBatches.cancelledAt), not(or(hasOpen, hasCompleted, hasCarriedOver)!));
+      case PRODUCTION_PLAN_BATCH_STATUS_FILTERS.ALL:
+        return undefined;
+    }
+  }
+
   private async ensurePlan(department: ProductionSubDepartment, user: User) {
     const existing = await this.db.query.productionPlans.findFirst({
       where: eq(productionPlans.productionSubDepartment, department),
@@ -896,6 +996,7 @@ export class ProductionPlansService {
       {
         categoryId: string;
         column: CategoryColumn;
+        contractItemTitle: string | null;
         materialCode: string;
         materialTitle: string;
       }
@@ -905,6 +1006,7 @@ export class ProductionPlansService {
     const rows = await this.db
       .select({
         contractItemId: contractItems.id,
+        contractItemTitle: contractItems.title,
         materialCode: materials.code,
         materialTitle: materials.title,
         categoryId: materialCategoryMains.id,
@@ -921,6 +1023,7 @@ export class ProductionPlansService {
       map.set(row.contractItemId, {
         categoryId: row.categoryId,
         column: { id: row.categoryId, title: row.categoryTitle, legacyCode: row.categoryLegacyCode },
+        contractItemTitle: row.contractItemTitle,
         materialCode: row.materialCode,
         materialTitle: row.materialTitle,
       });
