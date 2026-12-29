@@ -58,6 +58,7 @@ export const PERMISSION_VALUES = [
   'update_legacy_contract',
   'update_legacy_contract_item',
   'cancel_contract',
+  'read_contract_boq',
   'read_customer_receptions',
   'add_customer_reception',
   'update_customer_reception',
@@ -345,6 +346,19 @@ export const PRODUCT_BOM_STATUSES = Object.fromEntries(
   PRODUCT_BOM_STATUS_VALUES.map((status) => [status.toUpperCase(), status]),
 ) as {
   [K in Uppercase<(typeof PRODUCT_BOM_STATUS_VALUES)[number]>]: Lowercase<K>;
+};
+
+// ==================== CONTRACT_BOQ_SKIP_REASONS ====================
+// Derived (not a DB enum): why a requested contract line contributes nothing to a generated BOQ.
+
+export const CONTRACT_BOQ_SKIP_REASON_VALUES = ['empty_bom'] as const;
+
+export type ContractBoqSkipReason = (typeof CONTRACT_BOQ_SKIP_REASON_VALUES)[number];
+
+export const CONTRACT_BOQ_SKIP_REASONS = Object.fromEntries(
+  CONTRACT_BOQ_SKIP_REASON_VALUES.map((reason) => [reason.toUpperCase(), reason]),
+) as {
+  [K in Uppercase<ContractBoqSkipReason>]: Lowercase<K>;
 };
 
 // ==================== INQUIRY_STATUSES ====================

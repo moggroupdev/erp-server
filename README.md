@@ -21,6 +21,7 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 - Site previews: scheduled visits with assigned staff, per-item measurements, and technical notes
 - Sales offers (quotations) with line pricing, validity period, status, and optional blanket discount negotiation (round log before acceptance)
 - Contract reviews, the confirmed order, preserving the trail from inquiry through preview and offer, along with delivery address, expected delivery time, and work-order start date. Legacy contract reviews are entered without that trail and may omit the delivery address when fulfillment is at the factory; they keep the paper contract review number and work order number
+- Contract review BOQ: an on-demand, unsaved total of the materials needed for chosen product lines and quantities, computed from the current ready BOMs
 
 ### Products & Engineering
 
