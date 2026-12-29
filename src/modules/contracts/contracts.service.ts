@@ -470,6 +470,7 @@ export class ContractsService {
       .select({
         id: contractItems.id,
         title: contractItems.title,
+        quantity: contractItems.quantity,
         productDimensionId: productDimensions.id,
         bomStatus: productDimensions.bomStatus,
         productCode: products.code,
@@ -509,10 +510,17 @@ export class ContractsService {
 
     const quantityByDimension = new Map<string, number>();
     for (const line of lines) {
-      quantityByDimension.set(
-        line.productDimensionId,
-        (quantityByDimension.get(line.productDimensionId) ?? 0) + (quantityByItemId.get(line.id) ?? 0),
-      );
+      const requested = quantityByItemId.get(line.id) ?? 0;
+      const contractQuantity = toNumber(line.quantity);
+      if (requested > contractQuantity) {
+        throw new BadRequestException(
+          translate(
+            `Quantity for ${line.productCode} cannot exceed the contract quantity of ${contractQuantity}.`,
+            `لا يمكن أن تتجاوز كمية ${line.productCode} كمية العقد البالغة ${contractQuantity}.`,
+          ),
+        );
+      }
+      quantityByDimension.set(line.productDimensionId, (quantityByDimension.get(line.productDimensionId) ?? 0) + requested);
     }
 
     const bomLines = await this.db

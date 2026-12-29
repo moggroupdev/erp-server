@@ -151,7 +151,7 @@ export class ContractsController {
 
   @Get(':id/boq')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.READ_CONTRACT_BOQ)
+  @AllowedPermission(PERMISSIONS.GENERATE_BOQ)
   @ApiBearerAuth()
   getBoq(@Param('id', ParseUUIDPipe) id: string, @Query() query: ContractBoqQueryDto) {
     return this.contractsService.getBoq(id, query);
