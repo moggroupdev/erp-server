@@ -63,6 +63,7 @@ import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items
 import { UpdateProductionPlanNotesDto } from './dto/update-production-plan-notes.dto';
 
 const QTY_EPSILON = 1e-9;
+const USER_COLUMNS = { id: true, name: true } as const;
 
 type Tx = Parameters<Parameters<DrizzleDB['transaction']>[0]>[0];
 
@@ -173,6 +174,7 @@ export class ProductionPlansService {
           columns: { id: true, code: true, legacyNumber: true },
           with: { customer: { columns: { id: true, name: true } } },
         },
+        cancelledBy: { columns: USER_COLUMNS },
         items: true,
         materialItems: true,
       },
@@ -245,6 +247,9 @@ export class ProductionPlansService {
           state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN &&
           batch.plannedDeliveryDate != null &&
           batch.plannedDeliveryDate < today,
+        cancelledAt: batch.cancelledAt,
+        cancellationReason: batch.cancellationReason,
+        cancelledByUser: batch.cancelledBy,
         products: Object.fromEntries(products),
         materials: Object.fromEntries(materialsProgress),
         grandTotal,
@@ -270,6 +275,7 @@ export class ProductionPlansService {
           columns: { id: true, code: true, legacyNumber: true },
           with: { customer: { columns: { id: true, name: true } } },
         },
+        cancelledBy: { columns: USER_COLUMNS },
         items: true,
         materialItems: true,
       },
@@ -320,6 +326,7 @@ export class ProductionPlansService {
       notes: batch.notes,
       cancelledAt: batch.cancelledAt,
       cancellationReason: batch.cancellationReason,
+      cancelledByUser: batch.cancelledBy,
       items: batch.items.map((item) => {
         const unit = unitById.get(item.productUnitId);
         const meta = unitMeta.get(item.productUnitId);
