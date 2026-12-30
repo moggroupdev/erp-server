@@ -11,10 +11,9 @@ import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch
 import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { ProductionPlanContractsQueryDto } from './dto/contracts-query.dto';
 import { ProductionPlanEligibleQueryDto } from './dto/eligible-query.dto';
-import { ProductionPlanUnitItemIdsDto } from './dto/production-plan-unit-item-ids.dto';
+import { ProductionPlanItemIdsDto } from './dto/production-plan-item-ids.dto';
 import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
 import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
-import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items.dto';
 import { UpdateProductionPlanNotesDto } from './dto/update-production-plan-notes.dto';
 import { ProductionPlansService } from './production-plans.service';
 
@@ -86,23 +85,11 @@ export class ProductionPlansController {
     return this.productionPlansService.updateNotes(id, dto);
   }
 
-  @Patch('batches/:id/items')
-  @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_ITEMS)
-  @ApiBearerAuth()
-  updateItems(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanItemsDto, @RequestUser() user: User) {
-    return this.productionPlansService.updateItems(id, dto, user);
-  }
-
   @Post('batches/:id/units/complete')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.COMPLETE_PRODUCTION_PLAN_UNIT)
   @ApiBearerAuth()
-  completeUnits(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: ProductionPlanUnitItemIdsDto,
-    @RequestUser() user: User,
-  ) {
+  completeUnits(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanItemIdsDto, @RequestUser() user: User) {
     return this.productionPlansService.completeUnits(id, dto, user);
   }
 
@@ -110,8 +97,52 @@ export class ProductionPlansController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.CANCEL_PRODUCTION_PLAN_UNIT)
   @ApiBearerAuth()
-  cancelUnits(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanUnitItemIdsDto, @RequestUser() user: User) {
+  cancelUnits(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanItemIdsDto, @RequestUser() user: User) {
     return this.productionPlansService.cancelUnits(id, dto, user);
+  }
+
+  @Patch('batches/:id/units/:itemId/notes')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_ITEM_NOTES)
+  @ApiBearerAuth()
+  updateUnitItemNotes(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateProductionPlanNotesDto,
+  ) {
+    return this.productionPlansService.updateUnitItemNotes(id, itemId, dto);
+  }
+
+  @Post('batches/:id/materials/complete')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.COMPLETE_PRODUCTION_PLAN_MATERIAL_ITEM)
+  @ApiBearerAuth()
+  completeMaterials(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ProductionPlanItemIdsDto,
+    @RequestUser() user: User,
+  ) {
+    return this.productionPlansService.completeMaterials(id, dto, user);
+  }
+
+  @Post('batches/:id/materials/cancel')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.CANCEL_PRODUCTION_PLAN_MATERIAL_ITEM)
+  @ApiBearerAuth()
+  cancelMaterials(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanItemIdsDto, @RequestUser() user: User) {
+    return this.productionPlansService.cancelMaterials(id, dto, user);
+  }
+
+  @Patch('batches/:id/materials/:itemId/notes')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_ITEM_NOTES)
+  @ApiBearerAuth()
+  updateMaterialItemNotes(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateProductionPlanNotesDto,
+  ) {
+    return this.productionPlansService.updateMaterialItemNotes(id, itemId, dto);
   }
 
   @Post('batches/:id/carry-over')
