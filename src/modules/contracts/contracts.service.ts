@@ -14,6 +14,7 @@ import {
   inventoryTransactionItems,
   inventoryTransactions,
   maintenanceOrderItems,
+  manufacturedMaterialBoms,
   materialPurchaseRequisitionItemContractItems,
   materialUnitConversions,
   materials,
@@ -23,17 +24,27 @@ import {
   productionPlanMaterialItems,
   productPurchaseOrderItems,
   productPurchaseReceiptItems,
+  productStandardBoms,
   productUnits,
   products,
 } from 'src/database/schema';
-import { INVENTORY_TRANSACTION_TYPES, LINE_ITEM_TYPES, PRODUCT_SOURCE_TYPES } from 'src/utils/constants';
+import {
+  CONTRACT_BOQ_SKIP_REASONS,
+  INVENTORY_TRANSACTION_TYPES,
+  LINE_ITEM_TYPES,
+  PRODUCT_BOM_STATUSES,
+  PRODUCT_SOURCE_TYPES,
+} from 'src/utils/constants';
 import { materialUnitConversionsExtra } from 'src/utils/extras/material-unit-conversions-extra';
 import { resolveConversionFactor, toBaseQuantity } from 'src/utils/helpers/unit-conversion';
+import { getLocale } from 'src/utils/i18n/locale.context';
 import { translate } from 'src/utils/i18n/translate';
 import { MaterialUnitValidationService } from 'src/utils/services/material-unit-validation.service';
 import { QueryBuilderService } from 'src/utils/services/query-builder.service';
 import { type LineItemType, type MaterialUnit, type QueryParams, type User } from 'src/utils/types';
+import { aggregateContractBoq, usesMmRecipe, type BoqMaterialLine } from './contract-boq';
 import { CancelContractDto } from './dto/cancel-contract.dto';
+import { ContractBoqQueryDto } from './dto/contract-boq-query.dto';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { CreateLegacyContractItemDto } from './dto/create-legacy-contract-item.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
@@ -332,7 +343,7 @@ export class ContractsService {
           with: {
             product: { columns: { code: true, title: true } },
             productDimension: {
-              columns: { id: true, length: true, depth: true, diameter: true, height: true },
+              columns: { id: true, length: true, depth: true, diameter: true, height: true, bomStatus: true },
             },
             material: {
               columns: { code: true, title: true, unitOfMeasurement: true, materialType: true },
@@ -431,6 +442,166 @@ export class ContractsService {
             : {}),
         };
       }),
+    };
+  }
+
+  /** Material requirement for the given product lines and quantities, from each dimension's current ready BOM. */
+  public async getBoq(id: string, dto: ContractBoqQueryDto) {
+    const contract = await this.db.query.contracts.findFirst({
+      where: eq(contracts.id, id),
+      columns: { id: true, cancelledAt: true },
+    });
+    if (!contract) {
+      throw new NotFoundException(
+        translate(`Contract review with ID ${id} does not exist.`, `لا توجد مراجعة عقد بالمعرف ${id}.`),
+      );
+    }
+    if (contract.cancelledAt) {
+      throw new BadRequestException(
+        translate(
+          'A BOQ cannot be generated for a cancelled contract review.',
+          'لا يمكن توليد جدول كميات لمراجعة عقد ملغاة.',
+        ),
+      );
+    }
+
+    const quantityByItemId = new Map(dto.items.map((item) => [item.contractItemId, item.quantity]));
+    const lines = await this.db
+      .select({
+        id: contractItems.id,
+        title: contractItems.title,
+        quantity: contractItems.quantity,
+        productDimensionId: productDimensions.id,
+        bomStatus: productDimensions.bomStatus,
+        productCode: products.code,
+        productTitle: products.title,
+      })
+      .from(contractItems)
+      .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
+      .innerJoin(products, eq(productDimensions.productCode, products.code))
+      .where(
+        and(
+          inArray(contractItems.id, [...quantityByItemId.keys()]),
+          eq(contractItems.contractId, id),
+          eq(contractItems.itemType, LINE_ITEM_TYPES.PRODUCT),
+          isNull(contractItems.cancelledAt),
+        ),
+      );
+    if (lines.length !== quantityByItemId.size) {
+      throw new BadRequestException(
+        translate(
+          'Each line must be an active product line on this contract review.',
+          'يجب أن يكون كل بند بند منتج نشطاً في مراجعة العقد هذه.',
+        ),
+      );
+    }
+
+    const notReadyCodes = [
+      ...new Set(lines.filter((line) => line.bomStatus !== PRODUCT_BOM_STATUSES.READY).map((line) => line.productCode)),
+    ];
+    if (notReadyCodes.length > 0) {
+      throw new BadRequestException(
+        translate(
+          `The BOM is not ready for: ${notReadyCodes.join(', ')}.`,
+          `قائمة المواد غير جاهزة للمنتجات: ${notReadyCodes.join('، ')}.`,
+        ),
+      );
+    }
+
+    const quantityByDimension = new Map<string, number>();
+    for (const line of lines) {
+      const requested = quantityByItemId.get(line.id) ?? 0;
+      const contractQuantity = toNumber(line.quantity);
+      if (requested > contractQuantity) {
+        throw new BadRequestException(
+          translate(
+            `Quantity for ${line.productCode} cannot exceed the contract quantity of ${contractQuantity}.`,
+            `لا يمكن أن تتجاوز كمية ${line.productCode} كمية العقد البالغة ${contractQuantity}.`,
+          ),
+        );
+      }
+      quantityByDimension.set(line.productDimensionId, (quantityByDimension.get(line.productDimensionId) ?? 0) + requested);
+    }
+
+    const bomLines = await this.db
+      .select({
+        productDimensionId: productStandardBoms.productDimensionId,
+        productionSubDepartment: productStandardBoms.productionSubDepartment,
+        mmSourcingType: productStandardBoms.mmSourcingType,
+        quantityRequired: productStandardBoms.quantityRequired,
+        unitOfMeasurementSelected: productStandardBoms.unitOfMeasurementSelected,
+        materialCode: materials.code,
+        materialTitle: materials.title,
+        materialType: materials.materialType,
+        baseUnit: materials.unitOfMeasurement,
+      })
+      .from(productStandardBoms)
+      .innerJoin(materials, eq(productStandardBoms.materialCode, materials.code))
+      .where(
+        and(
+          inArray(productStandardBoms.productDimensionId, [...quantityByDimension.keys()]),
+          eq(productStandardBoms.noLongerUsed, false),
+        ),
+      );
+
+    const mmCodes = [...new Set(bomLines.filter(usesMmRecipe).map((line) => line.materialCode))];
+    const components =
+      mmCodes.length === 0
+        ? []
+        : await this.db
+            .select({
+              manufacturedMaterialCode: manufacturedMaterialBoms.manufacturedMaterialCode,
+              quantityRequired: manufacturedMaterialBoms.quantityRequired,
+              unitOfMeasurementSelected: manufacturedMaterialBoms.unitOfMeasurementSelected,
+              materialCode: materials.code,
+              materialTitle: materials.title,
+              baseUnit: materials.unitOfMeasurement,
+            })
+            .from(manufacturedMaterialBoms)
+            .innerJoin(materials, eq(manufacturedMaterialBoms.materialCode, materials.code))
+            .where(inArray(manufacturedMaterialBoms.manufacturedMaterialCode, mmCodes));
+
+    const componentsByMmCode = new Map<string, BoqMaterialLine[]>();
+    for (const component of components) {
+      const list = componentsByMmCode.get(component.manufacturedMaterialCode) ?? [];
+      list.push(component);
+      componentsByMmCode.set(component.manufacturedMaterialCode, list);
+    }
+
+    const materialCodes = [...new Set([...bomLines, ...components].map((line) => line.materialCode))];
+    const conversionRows =
+      materialCodes.length === 0
+        ? []
+        : await this.db.query.materialUnitConversions.findMany({
+            where: inArray(materialUnitConversions.materialCode, materialCodes),
+            columns: { materialCode: true, unit: true, conversionFactorToBase: true },
+          });
+    const conversionsByCode = new Map<string, UnitConversion[]>();
+    for (const row of conversionRows) {
+      const list = conversionsByCode.get(row.materialCode) ?? [];
+      list.push({ unit: row.unit, conversionFactorToBase: Number(row.conversionFactorToBase) });
+      conversionsByCode.set(row.materialCode, list);
+    }
+
+    const { groups, totals, contributingDimensionIds } = aggregateContractBoq({
+      quantityByDimension,
+      bomLines,
+      componentsByMmCode,
+      conversionsByCode,
+      locale: getLocale(),
+    });
+
+    return {
+      groups,
+      totals,
+      skipped: lines
+        .filter((line) => !contributingDimensionIds.has(line.productDimensionId))
+        .map((line) => ({
+          contractItemId: line.id,
+          title: line.title?.trim() || line.productTitle,
+          productCode: line.productCode,
+          reason: CONTRACT_BOQ_SKIP_REASONS.EMPTY_BOM,
+        })),
     };
   }
 

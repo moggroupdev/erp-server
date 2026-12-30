@@ -11,8 +11,10 @@ import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch
 import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { ProductionPlanContractsQueryDto } from './dto/contracts-query.dto';
 import { ProductionPlanEligibleQueryDto } from './dto/eligible-query.dto';
-import { UpdateProductionPlanBatchDto } from './dto/update-production-plan-batch.dto';
+import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
+import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
 import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items.dto';
+import { UpdateProductionPlanNotesDto } from './dto/update-production-plan-notes.dto';
 import { ProductionPlansService } from './production-plans.service';
 
 @Controller('production-plans')
@@ -59,12 +61,28 @@ export class ProductionPlansController {
     return this.productionPlansService.createBatch(dto, user);
   }
 
-  @Patch('batches/:id')
+  @Patch('batches/:id/current-action')
   @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_BATCH)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_CURRENT_ACTION)
   @ApiBearerAuth()
-  updateBatch(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanBatchDto) {
-    return this.productionPlansService.updateBatch(id, dto);
+  updateCurrentAction(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanCurrentActionDto) {
+    return this.productionPlansService.updateCurrentAction(id, dto);
+  }
+
+  @Patch('batches/:id/delivery-date')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_DELIVERY_DATE)
+  @ApiBearerAuth()
+  updateDeliveryDate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanDeliveryDateDto) {
+    return this.productionPlansService.updateDeliveryDate(id, dto);
+  }
+
+  @Patch('batches/:id/notes')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_NOTES)
+  @ApiBearerAuth()
+  updateNotes(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanNotesDto) {
+    return this.productionPlansService.updateNotes(id, dto);
   }
 
   @Patch('batches/:id/items')
@@ -91,11 +109,7 @@ export class ProductionPlansController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.CANCEL_PRODUCTION_PLAN_BATCH)
   @ApiBearerAuth()
-  cancelBatch(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: CancelProductionPlanBatchDto,
-    @RequestUser() user: User,
-  ) {
+  cancelBatch(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelProductionPlanBatchDto, @RequestUser() user: User) {
     return this.productionPlansService.cancelBatch(id, dto, user);
   }
 

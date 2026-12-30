@@ -8,6 +8,7 @@ import { ApiListQueries } from 'src/utils/decorators';
 import { type QueryParams, type User } from 'src/utils/types';
 import { ContractsService } from './contracts.service';
 import { CancelContractDto } from './dto/cancel-contract.dto';
+import { ContractBoqQueryDto } from './dto/contract-boq-query.dto';
 import { CreateLegacyContractDto } from './dto/create-legacy-contract.dto';
 import { UpdateLegacyContractDto } from './dto/update-legacy-contract.dto';
 import { UpdateLegacyContractLineDto } from './dto/update-legacy-contract-line.dto';
@@ -146,6 +147,14 @@ export class ContractsController {
   @ApiListQueries()
   listByMaterial(@Param('code') code: string, @Query() query: QueryParams) {
     return this.contractsService.listByMaterial(code, query);
+  }
+
+  @Get(':id/boq')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.GENERATE_BOQ)
+  @ApiBearerAuth()
+  getBoq(@Param('id', ParseUUIDPipe) id: string, @Query() query: ContractBoqQueryDto) {
+    return this.contractsService.getBoq(id, query);
   }
 
   @Get(':id')
