@@ -35,6 +35,7 @@ import {
   productionPlans,
   products,
   productUnits,
+  users,
 } from 'src/database/schema';
 import {
   LINE_ITEM_TYPES,
@@ -57,6 +58,7 @@ import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { CancelProductionPlanBatchDto } from './dto/cancel-production-plan-batch.dto';
 import { CarryOverProductionPlanBatchDto } from './dto/carry-over-production-plan-batch.dto';
 import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch.dto';
+import { ProductionPlanUnitItemIdsDto } from './dto/production-plan-unit-item-ids.dto';
 import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
 import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
 import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items.dto';
@@ -312,6 +314,18 @@ export class ProductionPlansService {
             .innerJoin(productDimensions, eq(contractItems.productDimensionId, productDimensions.id))
             .where(inArray(productUnits.id, unitIds));
     const unitById = new Map(units.map((unit) => [unit.id, unit]));
+    const actorIds = [
+      ...new Set(
+        [...batch.items, ...batch.materialItems].flatMap((item) =>
+          [item.completedBy, item.cancelledBy].filter((id): id is string => !!id),
+        ),
+      ),
+    ];
+    const actorRows =
+      actorIds.length === 0
+        ? []
+        : await this.db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, actorIds));
+    const actorById = new Map(actorRows.map((row) => [row.id, row]));
 
     return {
       id: batch.id,
@@ -347,7 +361,9 @@ export class ProductionPlansService {
           categoryTitle: meta?.column.title ?? '',
           categoryLegacyCode: meta?.column.legacyCode ?? '',
           completedAt: item.completedAt,
+          completedByUser: item.completedBy ? (actorById.get(item.completedBy) ?? null) : null,
           cancelledAt: item.cancelledAt,
+          cancelledByUser: item.cancelledBy ? (actorById.get(item.cancelledBy) ?? null) : null,
           carriedOverAt: item.carriedOverAt,
           notes: item.notes,
         };
@@ -367,7 +383,9 @@ export class ProductionPlansService {
           completedQuantity: item.completedQuantity == null ? null : toNumber(item.completedQuantity),
           unitOfMeasurementSelected: item.unitOfMeasurementSelected,
           completedAt: item.completedAt,
+          completedByUser: item.completedBy ? (actorById.get(item.completedBy) ?? null) : null,
           cancelledAt: item.cancelledAt,
+          cancelledByUser: item.cancelledBy ? (actorById.get(item.cancelledBy) ?? null) : null,
           carriedOverAt: item.carriedOverAt,
           notes: item.notes,
         };
@@ -598,7 +616,7 @@ export class ProductionPlansService {
     return updated;
   }
 
-  public async updateItems(id: string, dto: UpdateProductionPlanItemsDto) {
+  public async updateItems(id: string, dto: UpdateProductionPlanItemsDto, user: User) {
     const batch = await this.requireOpenBatch(id);
     const now = new Date();
 
@@ -611,7 +629,6 @@ export class ProductionPlansService {
       });
       const unitById = new Map(unitItems.map((item) => [item.id, item]));
       const materialById = new Map(materialItems.map((item) => [item.id, item]));
-      const completedUnitIds: string[] = [];
 
       for (const patch of dto.items) {
         const existing = unitById.get(patch.id);
@@ -620,25 +637,10 @@ export class ProductionPlansService {
             translate('Plan unit item not found on this batch.', 'بند الوحدة غير موجود في هذه الدفعة.'),
           );
         }
-        if (!isOpen(existing) && (patch.action || patch.notes !== undefined)) {
-          if (patch.action) {
-            throw new BadRequestException(
-              translate('Closed plan items cannot change state.', 'لا يمكن تغيير حالة بنود الخطة المغلقة.'),
-            );
-          }
-        }
         if (!isOpen(existing)) continue;
 
-        const next: Partial<typeof productionPlanItems.$inferInsert> = {};
-        if (patch.notes !== undefined) next.notes = patch.notes;
-        if (patch.action === 'complete') {
-          next.completedAt = now;
-          completedUnitIds.push(existing.productUnitId);
-        } else if (patch.action === 'cancel') {
-          next.cancelledAt = now;
-        }
-        if (Object.keys(next).length > 0) {
-          await tx.update(productionPlanItems).set(next).where(eq(productionPlanItems.id, existing.id));
+        if (patch.notes !== undefined) {
+          await tx.update(productionPlanItems).set({ notes: patch.notes }).where(eq(productionPlanItems.id, existing.id));
         }
       }
 
@@ -682,21 +684,27 @@ export class ProductionPlansService {
         }
         if (patch.action === 'complete') {
           next.completedAt = now;
+          next.completedBy = user.id;
           next.completedQuantity = planned;
         } else if (patch.action === 'cancel') {
           next.cancelledAt = now;
+          next.cancelledBy = user.id;
         }
         if (Object.keys(next).length > 0) {
           await tx.update(productionPlanMaterialItems).set(next).where(eq(productionPlanMaterialItems.id, existing.id));
         }
       }
-
-      for (const productUnitId of completedUnitIds) {
-        await this.maybeSetProductionFinished(tx, productUnitId, now);
-      }
     });
 
     return this.getBatch(id);
+  }
+
+  public async completeUnits(id: string, dto: ProductionPlanUnitItemIdsDto, user: User) {
+    return this.closeUnits(id, dto.itemIds, user, 'complete');
+  }
+
+  public async cancelUnits(id: string, dto: ProductionPlanUnitItemIdsDto, user: User) {
+    return this.closeUnits(id, dto.itemIds, user, 'cancel');
   }
 
   public async carryOver(id: string, dto: CarryOverProductionPlanBatchDto, user: User) {
@@ -744,7 +752,11 @@ export class ProductionPlansService {
         const fullyCompleted = Math.abs(completedQuantity - toNumber(item.quantity)) <= QTY_EPSILON;
         await tx
           .update(productionPlanMaterialItems)
-          .set(fullyCompleted ? { completedQuantity, completedAt: now } : { completedQuantity, carriedOverAt: now })
+          .set(
+            fullyCompleted
+              ? { completedQuantity, completedAt: now, completedBy: user.id }
+              : { completedQuantity, carriedOverAt: now },
+          )
           .where(eq(productionPlanMaterialItems.id, item.id));
       }
 
@@ -843,7 +855,7 @@ export class ProductionPlansService {
 
       await tx
         .update(productionPlanItems)
-        .set({ cancelledAt: now })
+        .set({ cancelledAt: now, cancelledBy: user.id })
         .where(
           and(
             eq(productionPlanItems.batchId, batch.id),
@@ -855,7 +867,7 @@ export class ProductionPlansService {
 
       await tx
         .update(productionPlanMaterialItems)
-        .set({ cancelledAt: now })
+        .set({ cancelledAt: now, cancelledBy: user.id })
         .where(
           and(
             eq(productionPlanMaterialItems.batchId, batch.id),
@@ -866,18 +878,6 @@ export class ProductionPlansService {
         );
     });
     return { id: batch.id };
-  }
-
-  public async clearProductionFinished(productUnitId: string) {
-    const [unit] = await this.db
-      .select({ id: productUnits.id })
-      .from(productUnits)
-      .where(eq(productUnits.id, productUnitId));
-    if (!unit) {
-      throw new NotFoundException(translate('Product unit not found.', 'وحدة المنتج غير موجودة.'));
-    }
-    await this.db.update(productUnits).set({ productionFinishedAt: null }).where(eq(productUnits.id, productUnitId));
-    return { id: productUnitId, productionFinishedAt: null };
   }
 
   /** SQL form of `deriveBatchState`, for a query selecting from `production_plan_batches`. */
@@ -964,6 +964,42 @@ export class ProductionPlansService {
       );
     }
     return row;
+  }
+
+  private async closeUnits(id: string, itemIds: string[], user: User, action: 'complete' | 'cancel') {
+    const batch = await this.requireOpenBatch(id);
+    const now = new Date();
+
+    await this.db.transaction(async (tx) => {
+      const unitItems = await tx.query.productionPlanItems.findMany({
+        where: and(eq(productionPlanItems.batchId, batch.id), inArray(productionPlanItems.id, itemIds)),
+      });
+      if (unitItems.length !== itemIds.length) {
+        throw new BadRequestException(
+          translate('Plan unit item not found on this batch.', 'بند الوحدة غير موجود في هذه الدفعة.'),
+        );
+      }
+      for (const item of unitItems) {
+        if (!isOpen(item)) {
+          throw new BadRequestException(
+            translate('Closed plan items cannot change state.', 'لا يمكن تغيير حالة بنود الخطة المغلقة.'),
+          );
+        }
+      }
+
+      await tx
+        .update(productionPlanItems)
+        .set(action === 'complete' ? { completedAt: now, completedBy: user.id } : { cancelledAt: now, cancelledBy: user.id })
+        .where(inArray(productionPlanItems.id, itemIds));
+
+      if (action === 'complete') {
+        for (const item of unitItems) {
+          await this.maybeSetProductionFinished(tx, item.productUnitId, now);
+        }
+      }
+    });
+
+    return this.getBatch(id);
   }
 
   private async requireOpenBatch(id: string) {

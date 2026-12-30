@@ -855,6 +855,13 @@
       "when": 1798622319739,
       "tag": "0121_youthful_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1798637111594,
+      "tag": "0122_chief_tyger_tiger",
+      "breakpoints": true
     }
   ]
 }

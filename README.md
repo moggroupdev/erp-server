@@ -36,10 +36,10 @@ Commercial kitchen equipment projects are rarely simple transactions. Each order
 - One living production plan per production sub-department, with contract batches, manufactured product units, and manufactured-material lines
 - Per-product production routing: each manufactured product defines an ordered sequence of production departments (cutting, bending, turning, refrigeration, electricity, gas, injection, sheet metal, blacksmithing, kitchens, punch, paints, finishing, external installations, and others) with completion-percentage weights that sum to 100%
 - Production department managers and deputy managers assigned per work-center (enum-identified; labels are a frontend concern)
-- Work broken down per product unit on each department plan. Completion is tracked per unit; production routes are not linked to plan completion in this phase
+- Work broken down per product unit on each department plan. Completion is tracked per unit; production routes are not linked to plan completion in this phase. Completing or cancelling a unit on a batch is a dedicated confirmed action and stores who did it
 - Manufactured-material quantities planned on the same contract batch as the units, with completed quantity recorded against the planned quantity
 - Unfinished unit or material work can be carried over to a later batch; the previous row stays for history
-- Progress notes and completion tracking per unit on the department plan
+- Progress notes and completion tracking per unit on the department plan. Completed and cancelled plan rows store who closed them when the close came from a production-plan write
 - Product-unit `production_finished_at` is set when the last open department plan item for that unit is completed; legacy contract reviews may also set it
 
 ### Inventory & Warehouse

@@ -11,6 +11,7 @@ import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch
 import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { ProductionPlanContractsQueryDto } from './dto/contracts-query.dto';
 import { ProductionPlanEligibleQueryDto } from './dto/eligible-query.dto';
+import { ProductionPlanUnitItemIdsDto } from './dto/production-plan-unit-item-ids.dto';
 import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
 import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
 import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items.dto';
@@ -89,8 +90,28 @@ export class ProductionPlansController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.UPDATE_PRODUCTION_PLAN_ITEMS)
   @ApiBearerAuth()
-  updateItems(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanItemsDto) {
-    return this.productionPlansService.updateItems(id, dto);
+  updateItems(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProductionPlanItemsDto, @RequestUser() user: User) {
+    return this.productionPlansService.updateItems(id, dto, user);
+  }
+
+  @Post('batches/:id/units/complete')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.COMPLETE_PRODUCTION_PLAN_UNIT)
+  @ApiBearerAuth()
+  completeUnits(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ProductionPlanUnitItemIdsDto,
+    @RequestUser() user: User,
+  ) {
+    return this.productionPlansService.completeUnits(id, dto, user);
+  }
+
+  @Post('batches/:id/units/cancel')
+  @UseGuards(PermissionGuard)
+  @AllowedPermission(PERMISSIONS.CANCEL_PRODUCTION_PLAN_UNIT)
+  @ApiBearerAuth()
+  cancelUnits(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanUnitItemIdsDto, @RequestUser() user: User) {
+    return this.productionPlansService.cancelUnits(id, dto, user);
   }
 
   @Post('batches/:id/carry-over')
@@ -111,13 +132,5 @@ export class ProductionPlansController {
   @ApiBearerAuth()
   cancelBatch(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CancelProductionPlanBatchDto, @RequestUser() user: User) {
     return this.productionPlansService.cancelBatch(id, dto, user);
-  }
-
-  @Patch('units/:productUnitId/clear-production-finished')
-  @UseGuards(PermissionGuard)
-  @AllowedPermission(PERMISSIONS.CLEAR_PRODUCT_UNIT_PRODUCTION_FINISHED_AT)
-  @ApiBearerAuth()
-  clearProductionFinished(@Param('productUnitId', ParseUUIDPipe) productUnitId: string) {
-    return this.productionPlansService.clearProductionFinished(productUnitId);
   }
 }

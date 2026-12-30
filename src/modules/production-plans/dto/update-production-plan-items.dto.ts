@@ -11,11 +11,6 @@ export class UpdateProductionPlanUnitItemDto {
   @ApiProperty()
   id: string;
 
-  @IsIn(PRODUCTION_PLAN_ITEM_ACTION_VALUES)
-  @IsOptional()
-  @ApiPropertyOptional({ enum: PRODUCTION_PLAN_ITEM_ACTION_VALUES, nullable: true })
-  action?: ProductionPlanItemAction | null;
-
   @TrimToNull()
   @IsString()
   @IsOptional()
