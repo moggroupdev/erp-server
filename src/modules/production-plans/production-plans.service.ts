@@ -276,6 +276,7 @@ export class ProductionPlansService {
           with: { customer: { columns: { id: true, name: true } } },
         },
         cancelledBy: { columns: USER_COLUMNS },
+        createdBy: { columns: USER_COLUMNS },
         items: true,
         materialItems: true,
       },
@@ -327,6 +328,8 @@ export class ProductionPlansService {
       cancelledAt: batch.cancelledAt,
       cancellationReason: batch.cancellationReason,
       cancelledByUser: batch.cancelledBy,
+      createdAt: batch.createdAt,
+      createdByUser: batch.createdBy,
       items: batch.items.map((item) => {
         const unit = unitById.get(item.productUnitId);
         const meta = unitMeta.get(item.productUnitId);
