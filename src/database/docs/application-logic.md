@@ -290,6 +290,7 @@ Uniqueness: invoice number unique per supplier; `legacy_number` unique among exi
 - Production board: `GET /production-plans/board` takes `department`, `status` (default `open`), and an inclusive planned-delivery range `from` / `to` (undated batches are excluded when a range is set). Batch state: `cancelled` when the batch is cancelled or every row is cancelled; else `open` when any row is open; else `completed` when any row is completed; else `carried_over`. `overdue` is an open batch whose planned delivery date is before today. The rule exists in `deriveBatchState` and in SQL in `batchStatusCondition`; change both together. Cells return completed over total: units count rows, materials sum `completed_quantity` over `quantity` per unit of measurement. Cancelled and carried-over rows are left out of the total, except on `cancelled` and `carried_over` batches, where every row counts. `grandTotal` is the sum of the row's cells (units plus material quantities as entered, with no unit conversion), and `completedPercent` is its completed over total
 - A batch must have at least one unit row or one material line. Same contract may appear on several department plans, and more than once on one department when delivery is split
 - `production_plan_batches.contract_id` — required. Cancel sets `cancelled_at`, `cancelled_by`, and `cancellation_reason` together
+- Batch header fields are updated separately on a non-cancelled batch: `PATCH /production-plans/batches/:id/current-action` (`update_production_plan_current_action`), `PATCH .../delivery-date` (`update_production_plan_delivery_date`), and `PATCH .../notes` (`update_production_plan_notes`). Empty current action and notes trim to null. Week number and overdue stay derived from `planned_delivery_date`
 - `production_plan_items.plan_id` / `production_plan_material_items.plan_id` — composite-FK integrity copies of `production_plan_batches.plan_id`. Set from the parent batch on insert
 - Unit and material plan rows are in exactly one state: open, completed, cancelled, or carried over. At most one of `completed_at`, `cancelled_at`, `carried_over_at` may be set. Carry-over keeps the old row and inserts a new row on the new batch
 - `production_plan_items.product_unit_id` — unit belongs to the batch `contract_id`, is not cancelled, and the product `source_type = manufactured`. Same unit at most once per department among rows that are not cancelled and not carried over. A completed row still occupies that slot. `GET /production-plans/eligible` returns those occupying units with `alreadyPlanned` so the add-batch UI can disable them. Production routes are not linked to plan completion in this phase. Completing a unit item sets `product_units.production_finished_at` only when that unit has no remaining open plan items on any department
@@ -469,11 +470,11 @@ Requests for quotation: `open` when `closed_at` and `cancelled_at` are null; `cl
 
 Lines are **immutable** — amend via append, cancel, or replace; never hard-delete.
 
-| Change                     | Operation                                                                                     |
-| -------------------------- | --------------------------------------------------------------------------------------------- |
-| New line                   | **Append** — insert item, create units, recalc total                                          |
-| Remove line                | **Cancel item** — cancel item + units + plan items, recalc total                              |
-| Qty/price/dimension change | **Replace** — new item with `previous_version_id`, cancel old, apply unit delta, recalc total |
+| Change                     | Operation                                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| New line                   | **Append** — insert item, create units, recalc total                                                                  |
+| Remove line                | **Cancel item** — cancel item + units + plan items, recalc total                                                      |
+| Qty/price/dimension change | **Replace** — new item with `previous_version_id`, cancel old, apply unit delta, recalc total                         |
 | Whole order                | **Cancel contract review** — cancel header + cascade items, recalc total; optionally cancel units and open plan items |
 
 **Replace quantity delta:** ↑ create units on new item; ↓ cancel excess active units on old item; unchanged qty still gets fresh units on new item (old units stay on cancelled row for history).

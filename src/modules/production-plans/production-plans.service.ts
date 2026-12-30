@@ -16,13 +16,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import {
-  BadRequestException,
-  ConflictException,
-  Inject,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { DRIZZLE, type DrizzleDB } from 'src/database/database.constants';
 import {
   contractItems,
@@ -63,8 +57,10 @@ import { ProductionPlanBoardQueryDto } from './dto/board-query.dto';
 import { CancelProductionPlanBatchDto } from './dto/cancel-production-plan-batch.dto';
 import { CarryOverProductionPlanBatchDto } from './dto/carry-over-production-plan-batch.dto';
 import { CreateProductionPlanBatchDto } from './dto/create-production-plan-batch.dto';
-import { UpdateProductionPlanBatchDto } from './dto/update-production-plan-batch.dto';
+import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
+import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
 import { UpdateProductionPlanItemsDto } from './dto/update-production-plan-items.dto';
+import { UpdateProductionPlanNotesDto } from './dto/update-production-plan-notes.dto';
 
 const QTY_EPSILON = 1e-9;
 
@@ -456,7 +452,10 @@ export class ProductionPlansService {
       .orderBy(asc(productUnits.serialNumber));
 
     const materialLines = await this.loadManufacturedMaterialLines(contractId);
-    const allocated = await this.allocatedMaterialByContractItem(plan.id, materialLines.map((line) => line.id));
+    const allocated = await this.allocatedMaterialByContractItem(
+      plan.id,
+      materialLines.map((line) => line.id),
+    );
 
     return {
       contract: {
@@ -559,17 +558,31 @@ export class ProductionPlansService {
     });
   }
 
-  public async updateBatch(id: string, dto: UpdateProductionPlanBatchDto) {
+  public async updateCurrentAction(id: string, dto: UpdateProductionPlanCurrentActionDto) {
     const batch = await this.requireOpenBatch(id);
     const [updated] = await this.db
       .update(productionPlanBatches)
-      .set({
-        ...(dto.plannedDeliveryDate !== undefined
-          ? { plannedDeliveryDate: dto.plannedDeliveryDate ? new Date(dto.plannedDeliveryDate) : null }
-          : {}),
-        ...(dto.currentAction !== undefined ? { currentAction: dto.currentAction } : {}),
-        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
-      })
+      .set({ currentAction: dto.currentAction ?? null })
+      .where(eq(productionPlanBatches.id, batch.id))
+      .returning({ id: productionPlanBatches.id });
+    return updated;
+  }
+
+  public async updateDeliveryDate(id: string, dto: UpdateProductionPlanDeliveryDateDto) {
+    const batch = await this.requireOpenBatch(id);
+    const [updated] = await this.db
+      .update(productionPlanBatches)
+      .set({ plannedDeliveryDate: dto.plannedDeliveryDate ? new Date(dto.plannedDeliveryDate) : null })
+      .where(eq(productionPlanBatches.id, batch.id))
+      .returning({ id: productionPlanBatches.id });
+    return updated;
+  }
+
+  public async updateNotes(id: string, dto: UpdateProductionPlanNotesDto) {
+    const batch = await this.requireOpenBatch(id);
+    const [updated] = await this.db
+      .update(productionPlanBatches)
+      .set({ notes: dto.notes ?? null })
       .where(eq(productionPlanBatches.id, batch.id))
       .returning({ id: productionPlanBatches.id });
     return updated;
@@ -593,7 +606,9 @@ export class ProductionPlansService {
       for (const patch of dto.items) {
         const existing = unitById.get(patch.id);
         if (!existing) {
-          throw new BadRequestException(translate('Plan unit item not found on this batch.', 'بند الوحدة غير موجود في هذه الدفعة.'));
+          throw new BadRequestException(
+            translate('Plan unit item not found on this batch.', 'بند الوحدة غير موجود في هذه الدفعة.'),
+          );
         }
         if (!isOpen(existing) && (patch.action || patch.notes !== undefined)) {
           if (patch.action) {
@@ -719,11 +734,7 @@ export class ProductionPlansService {
         const fullyCompleted = Math.abs(completedQuantity - toNumber(item.quantity)) <= QTY_EPSILON;
         await tx
           .update(productionPlanMaterialItems)
-          .set(
-            fullyCompleted
-              ? { completedQuantity, completedAt: now }
-              : { completedQuantity, carriedOverAt: now },
-          )
+          .set(fullyCompleted ? { completedQuantity, completedAt: now } : { completedQuantity, carriedOverAt: now })
           .where(eq(productionPlanMaterialItems.id, item.id));
       }
 
@@ -938,7 +949,9 @@ export class ProductionPlansService {
       .where(eq(contracts.id, contractId));
     if (!row) throw new NotFoundException(translate('Contract review not found.', 'مراجعة العقد غير موجودة.'));
     if (row.cancelledAt) {
-      throw new BadRequestException(translate('Cancelled contract reviews cannot be planned.', 'لا يمكن تخطيط مراجعات العقود الملغاة.'));
+      throw new BadRequestException(
+        translate('Cancelled contract reviews cannot be planned.', 'لا يمكن تخطيط مراجعات العقود الملغاة.'),
+      );
     }
     return row;
   }
@@ -957,10 +970,7 @@ export class ProductionPlansService {
   }
 
   private async loadUnitCategories(unitIds: string[]) {
-    const map = new Map<
-      string,
-      { categoryId: string; column: CategoryColumn; productTitle: string; productCode: string }
-    >();
+    const map = new Map<string, { categoryId: string; column: CategoryColumn; productTitle: string; productCode: string }>();
     if (unitIds.length === 0) return map;
 
     const rows = await this.db
@@ -1153,7 +1163,9 @@ export class ProductionPlansService {
     if (unitIds.length === 0) return;
     const uniqueIds = [...new Set(unitIds)];
     if (uniqueIds.length !== unitIds.length) {
-      throw new BadRequestException(translate('Duplicate product units are not allowed.', 'وحدات المنتج المكررة غير مسموحة.'));
+      throw new BadRequestException(
+        translate('Duplicate product units are not allowed.', 'وحدات المنتج المكررة غير مسموحة.'),
+      );
     }
 
     const rows = await tx
@@ -1170,7 +1182,9 @@ export class ProductionPlansService {
       .where(inArray(productUnits.id, uniqueIds));
 
     if (rows.length !== uniqueIds.length) {
-      throw new BadRequestException(translate('One or more product units were not found.', 'وحدة منتج واحدة أو أكثر غير موجودة.'));
+      throw new BadRequestException(
+        translate('One or more product units were not found.', 'وحدة منتج واحدة أو أكثر غير موجودة.'),
+      );
     }
     for (const row of rows) {
       if (row.contractId !== contractId || row.itemCancelledAt || row.cancelledAt) {
@@ -1201,10 +1215,7 @@ export class ProductionPlansService {
       );
     if (occupying.length > 0) {
       throw new ConflictException(
-        translate(
-          'A product unit is already planned on this department.',
-          'وحدة المنتج مخططة بالفعل على هذا القسم.',
-        ),
+        translate('A product unit is already planned on this department.', 'وحدة المنتج مخططة بالفعل على هذا القسم.'),
       );
     }
   }
@@ -1219,7 +1230,10 @@ export class ProductionPlansService {
     const uniqueIds = [...new Set(items.map((item) => item.contractItemId))];
     if (uniqueIds.length !== items.length) {
       throw new BadRequestException(
-        translate('Duplicate material lines are not allowed on one batch.', 'بنود المواد المكررة غير مسموحة في الدفعة الواحدة.'),
+        translate(
+          'Duplicate material lines are not allowed on one batch.',
+          'بنود المواد المكررة غير مسموحة في الدفعة الواحدة.',
+        ),
       );
     }
 
