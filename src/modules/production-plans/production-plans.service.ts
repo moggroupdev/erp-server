@@ -194,27 +194,31 @@ export class ProductionPlansService {
     const rows = batches.map((batch) => {
       const children = [...batch.items, ...batch.materialItems];
       const state = deriveBatchState(batch, children);
-      // Cancelled and carried-over rows are no longer this batch's work, so they leave the total.
-      // When nothing else is left, they are counted so the row still shows what was planned.
-      const countsAllRows =
-        state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED ||
-        state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CARRIED_OVER;
-      const isCounted = (row: (typeof children)[number]) => countsAllRows || isOpen(row) || row.completedAt != null;
+      // Carried-over rows are never this batch's remaining work. Cancelled rows leave the total
+      // unless the whole batch is cancelled, so that row still shows what was planned.
+      const countsCancelledRows = state === PRODUCTION_PLAN_BATCH_STATUS_FILTERS.CANCELLED;
+      const isCounted = (row: (typeof children)[number]) =>
+        row.carriedOverAt == null && (countsCancelledRows || isOpen(row) || row.completedAt != null);
+      // Keep carried-over categories on the board so the empty cell can still open the batch items.
+      const isOnBoard = (row: (typeof children)[number]) => isCounted(row) || row.carriedOverAt != null;
 
       const products = new Map<string, ProgressPart[]>();
       const materialsProgress = new Map<string, ProgressPart[]>();
 
       for (const item of batch.items) {
         const meta = unitMeta.get(item.productUnitId);
-        if (!meta || !isCounted(item)) continue;
+        if (!meta || !isOnBoard(item)) continue;
         productColumns.set(meta.categoryId, meta.column);
-        addProgress(products, meta.categoryId, MATERIAL_UNITS.COUNT, item.completedAt ? 1 : 0, 1);
+        if (!products.has(meta.categoryId)) products.set(meta.categoryId, []);
+        if (isCounted(item)) addProgress(products, meta.categoryId, MATERIAL_UNITS.COUNT, item.completedAt ? 1 : 0, 1);
       }
 
       for (const item of batch.materialItems) {
         const meta = materialMeta.get(item.contractItemId);
-        if (!meta || !isCounted(item)) continue;
+        if (!meta || !isOnBoard(item)) continue;
         materialColumns.set(meta.categoryId, meta.column);
+        if (!materialsProgress.has(meta.categoryId)) materialsProgress.set(meta.categoryId, []);
+        if (!isCounted(item)) continue;
         addProgress(
           materialsProgress,
           meta.categoryId,
@@ -251,6 +255,8 @@ export class ProductionPlansService {
         cancelledAt: batch.cancelledAt,
         cancellationReason: batch.cancellationReason,
         cancelledByUser: batch.cancelledBy,
+        carriedOverUnitCount: batch.items.filter((item) => item.carriedOverAt != null).length,
+        carriedOverMaterialCount: batch.materialItems.filter((item) => item.carriedOverAt != null).length,
         products: Object.fromEntries(products),
         materials: Object.fromEntries(materialsProgress),
         grandTotal,
