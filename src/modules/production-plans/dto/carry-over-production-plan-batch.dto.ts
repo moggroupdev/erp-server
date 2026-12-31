@@ -1,18 +1,6 @@
-import { Type } from 'class-transformer';
-import { IsArray, IsDateString, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsUuidString, TrimToNull } from 'src/utils/decorators';
-
-export class CarryOverMaterialProgressDto {
-  @IsUuidString()
-  @ApiProperty()
-  id: string;
-
-  @IsNumber()
-  @Min(0)
-  @ApiProperty()
-  completedQuantity: number;
-}
+import { IsDateString, IsOptional, IsString } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { TrimToNull } from 'src/utils/decorators';
 
 export class CarryOverProductionPlanBatchDto {
   @IsDateString()
@@ -25,11 +13,4 @@ export class CarryOverProductionPlanBatchDto {
   @IsOptional()
   @ApiPropertyOptional({ nullable: true })
   notes: string | null;
-
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => CarryOverMaterialProgressDto)
-  @IsOptional()
-  @ApiPropertyOptional({ type: [CarryOverMaterialProgressDto] })
-  materialProgress?: CarryOverMaterialProgressDto[];
 }

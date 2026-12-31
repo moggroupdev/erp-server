@@ -14,6 +14,7 @@ import { ProductionPlanEligibleQueryDto } from './dto/eligible-query.dto';
 import { ProductionPlanItemIdsDto } from './dto/production-plan-item-ids.dto';
 import { UpdateProductionPlanCurrentActionDto } from './dto/update-production-plan-current-action.dto';
 import { UpdateProductionPlanDeliveryDateDto } from './dto/update-production-plan-delivery-date.dto';
+import { UpdateProductionPlanMaterialQuantityDto } from './dto/update-production-plan-material-quantity.dto';
 import { UpdateProductionPlanNotesDto } from './dto/update-production-plan-notes.dto';
 import { ProductionPlansService } from './production-plans.service';
 
@@ -113,24 +114,28 @@ export class ProductionPlansController {
     return this.productionPlansService.updateUnitItemNotes(id, itemId, dto);
   }
 
-  @Post('batches/:id/materials/complete')
+  @Patch('batches/:id/materials/:itemId/completed-quantity')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.COMPLETE_PRODUCTION_PLAN_MATERIAL_ITEM)
   @ApiBearerAuth()
-  completeMaterials(
+  setMaterialCompletedQuantity(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: ProductionPlanItemIdsDto,
-    @RequestUser() user: User,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateProductionPlanMaterialQuantityDto,
   ) {
-    return this.productionPlansService.completeMaterials(id, dto, user);
+    return this.productionPlansService.setMaterialCompletedQuantity(id, itemId, dto);
   }
 
-  @Post('batches/:id/materials/cancel')
+  @Patch('batches/:id/materials/:itemId/cancelled-quantity')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.CANCEL_PRODUCTION_PLAN_MATERIAL_ITEM)
   @ApiBearerAuth()
-  cancelMaterials(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductionPlanItemIdsDto, @RequestUser() user: User) {
-    return this.productionPlansService.cancelMaterials(id, dto, user);
+  setMaterialCancelledQuantity(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @Body() dto: UpdateProductionPlanMaterialQuantityDto,
+  ) {
+    return this.productionPlansService.setMaterialCancelledQuantity(id, itemId, dto);
   }
 
   @Patch('batches/:id/materials/:itemId/notes')

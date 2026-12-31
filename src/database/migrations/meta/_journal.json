@@ -883,6 +883,13 @@
       "when": 1798710258650,
       "tag": "0125_daily_garia",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1798715324165,
+      "tag": "0126_magenta_zarda",
+      "breakpoints": true
     }
   ]
 }

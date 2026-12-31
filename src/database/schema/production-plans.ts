@@ -3,7 +3,7 @@ import { pgTable, uuid, text, timestamp, check, index, foreignKey, unique, uniqu
 import {
   createdAt,
   materialUnitEnum,
-  nonNegativeNullableQuantityCheck,
+  nonNegativeQuantityCheck,
   numeric,
   positiveQuantityCheck,
   productionSubDepartmentEnum,
@@ -179,14 +179,10 @@ export const productionPlanMaterialItems = pgTable(
     planId: uuid('plan_id').notNull(), // @COMPOSITE_FK_INTEGRITY_COPY - Must equal production_plan_batches.plan_id for batch_id
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be an active material line on the batch contract; material_type = manufactured_material
     quantity: numeric('quantity').notNull(),
-    completedQuantity: numeric('completed_quantity'), // @APP_CHECKED - Progress on this line; required when carried over; equals quantity when completed
+    completedQuantity: numeric('completed_quantity').notNull().default(0), // @APP_CHECKED - Completed progress on this line; remaining = quantity - completed - cancelled - carried over
+    cancelledQuantity: numeric('cancelled_quantity').notNull().default(0), // @APP_CHECKED - Cancelled progress on this line; batch cancel and contract-review cancel add remaining here
+    carriedOverQuantity: numeric('carried_over_quantity').notNull().default(0), // @APP_CHECKED - Remaining qty moved to a successor batch on carry-over
     unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions
-    completedAt: timestamp('completed_at', { withTimezone: true }),
-    completedBy: uuid('completed_by'), // @APP_CHECKED - Request user when completing; null when not completed. Older completed rows may stay null
-    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
-    cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user when cancelled from a production plan; null when not cancelled, on contract-review cascade, or on older cancelled rows
-    carriedOverAt: timestamp('carried_over_at', { withTimezone: true }),
-    carriedOverBy: uuid('carried_over_by'), // @APP_CHECKED - Request user on carry-over; null when not carried over. Older carried-over rows may stay null
     notes: text('notes'),
   },
   (table) => [
@@ -205,51 +201,18 @@ export const productionPlanMaterialItems = pgTable(
       columns: [table.contractItemId],
       foreignColumns: [contractItems.id],
     }),
-    foreignKey({
-      name: 'ppmi_completed_by_fk',
-      columns: [table.completedBy],
-      foreignColumns: [users.id],
-    }),
-    foreignKey({
-      name: 'ppmi_cancelled_by_fk',
-      columns: [table.cancelledBy],
-      foreignColumns: [users.id],
-    }),
-    foreignKey({
-      name: 'ppmi_carried_over_by_fk',
-      columns: [table.carriedOverBy],
-      foreignColumns: [users.id],
-    }),
     index('ppmi_batch_id_idx').on(table.batchId),
     index('ppmi_plan_id_idx').on(table.planId),
     index('ppmi_contract_item_id_idx').on(table.contractItemId),
-    index('ppmi_completed_at_idx').on(table.completedAt),
-    index('ppmi_completed_by_idx').on(table.completedBy),
-    index('ppmi_cancelled_at_idx').on(table.cancelledAt),
-    index('ppmi_cancelled_by_idx').on(table.cancelledBy),
-    index('ppmi_carried_over_at_idx').on(table.carriedOverAt),
-    index('ppmi_carried_over_by_idx').on(table.carriedOverBy),
     unique('ppmi_batch_contract_item_unique').on(table.batchId, table.contractItemId),
     positiveQuantityCheck('ppmi_quantity_positive', table.quantity),
-    nonNegativeNullableQuantityCheck('ppmi_completed_quantity_non_negative', table.completedQuantity),
+    nonNegativeQuantityCheck('ppmi_completed_quantity_non_negative', table.completedQuantity),
+    nonNegativeQuantityCheck('ppmi_cancelled_quantity_non_negative', table.cancelledQuantity),
+    nonNegativeQuantityCheck('ppmi_carried_over_quantity_non_negative', table.carriedOverQuantity),
     check(
-      'ppmi_completed_quantity_lte_quantity',
-      sql`${table.completedQuantity} IS NULL OR ${table.completedQuantity} <= ${table.quantity}`,
+      'ppmi_progress_qty_lte_quantity',
+      sql`${table.completedQuantity} + ${table.cancelledQuantity} + ${table.carriedOverQuantity} <= ${table.quantity}`,
     ),
-    check(
-      'ppmi_terminal_exclusive',
-      sql`(
-        (${table.completedAt} IS NOT NULL)::int
-        + (${table.cancelledAt} IS NOT NULL)::int
-        + (${table.carriedOverAt} IS NOT NULL)::int
-      ) <= 1`,
-    ),
-    check('ppmi_completed_qty_matches', sql`${table.completedAt} IS NULL OR ${table.completedQuantity} = ${table.quantity}`),
-    check('ppmi_carried_over_qty_set', sql`${table.carriedOverAt} IS NULL OR ${table.completedQuantity} IS NOT NULL`),
-    // Actor cannot exist without its timestamp. Timestamp without actor is allowed for older rows and contract-review cascade.
-    check('ppmi_completed_by_requires_at', sql`${table.completedBy} IS NULL OR ${table.completedAt} IS NOT NULL`),
-    check('ppmi_cancelled_by_requires_at', sql`${table.cancelledBy} IS NULL OR ${table.cancelledAt} IS NOT NULL`),
-    check('ppmi_carried_over_by_requires_at', sql`${table.carriedOverBy} IS NULL OR ${table.carriedOverAt} IS NOT NULL`),
   ],
 );
 
@@ -356,21 +319,6 @@ export const productionPlanMaterialItemsRelations = relations(productionPlanMate
   contractItem: one(contractItems, {
     fields: [productionPlanMaterialItems.contractItemId],
     references: [contractItems.id],
-  }),
-  completedBy: one(users, {
-    fields: [productionPlanMaterialItems.completedBy],
-    references: [users.id],
-    relationName: 'productionPlanMaterialItemCompletedBy',
-  }),
-  cancelledBy: one(users, {
-    fields: [productionPlanMaterialItems.cancelledBy],
-    references: [users.id],
-    relationName: 'productionPlanMaterialItemCancelledBy',
-  }),
-  carriedOverBy: one(users, {
-    fields: [productionPlanMaterialItems.carriedOverBy],
-    references: [users.id],
-    relationName: 'productionPlanMaterialItemCarriedOverBy',
   }),
 }));
 

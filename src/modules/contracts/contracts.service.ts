@@ -1043,8 +1043,9 @@ export class ContractsService {
     }
 
     const item: UpdateLegacyContractItemDto = { ...dto, id: itemId };
-    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } =
-      await this.assertLegacyContractItems([item]);
+    const { dimensionById, productByCode, materialByCode, serials, supplierSerials } = await this.assertLegacyContractItems([
+      item,
+    ]);
 
     if (isMaterialLine(item) && item.materialCode) {
       const repeated = existingItems.some(
@@ -1104,9 +1105,7 @@ export class ContractsService {
     const existingActiveUnits = existingItem.productUnits
       .filter((unit) => unit.cancelledAt == null)
       .map((unit) => ({ ...unit, itemId: existingItem.id, productCode: existingItem.productCode }));
-    const keptUnitIds = new Set(
-      (item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId),
-    );
+    const keptUnitIds = new Set((item.units ?? []).map((unit) => unit.id).filter((unitId): unitId is string => !!unitId));
     const removedUnits = existingActiveUnits.filter((unit) => !keptUnitIds.has(unit.id));
 
     await this.assertLegacyItemUpdateUnblocked({
@@ -1241,11 +1240,7 @@ export class ContractsService {
         }
       }
 
-      const [contract] = await tx
-        .update(contracts)
-        .set({ totalAmount })
-        .where(eq(contracts.id, id))
-        .returning();
+      const [contract] = await tx.update(contracts).set({ totalAmount }).where(eq(contracts.id, id)).returning();
 
       return contract;
     });
@@ -1263,9 +1258,7 @@ export class ContractsService {
       );
     }
     if (existing.cancelledAt) {
-      throw new ConflictException(
-        translate('This contract review is already cancelled.', 'مراجعة العقد ملغاة بالفعل.'),
-      );
+      throw new ConflictException(translate('This contract review is already cancelled.', 'مراجعة العقد ملغاة بالفعل.'));
     }
     if (existing.completedAt) {
       throw new ConflictException(
@@ -1342,13 +1335,13 @@ export class ContractsService {
         if (batchIds.length > 0) {
           await tx
             .update(productionPlanMaterialItems)
-            .set({ cancelledAt })
+            .set({
+              cancelledQuantity: sql`${productionPlanMaterialItems.quantity} - ${productionPlanMaterialItems.completedQuantity} - ${productionPlanMaterialItems.carriedOverQuantity}`,
+            })
             .where(
               and(
                 inArray(productionPlanMaterialItems.batchId, batchIds),
-                isNull(productionPlanMaterialItems.cancelledAt),
-                isNull(productionPlanMaterialItems.completedAt),
-                isNull(productionPlanMaterialItems.carriedOverAt),
+                sql`${productionPlanMaterialItems.quantity} - ${productionPlanMaterialItems.completedQuantity} - ${productionPlanMaterialItems.cancelledQuantity} - ${productionPlanMaterialItems.carriedOverQuantity} > 0`,
               ),
             );
         }
