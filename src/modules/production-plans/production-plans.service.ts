@@ -151,9 +151,9 @@ export class ProductionPlansService {
     private readonly materialUnitValidationService: MaterialUnitValidationService,
   ) {}
 
-  public async getBoard(query: ProductionPlanBoardQueryDto, user: User) {
+  public async getBoard(query: ProductionPlanBoardQueryDto) {
     const { department, status = PRODUCTION_PLAN_BATCH_STATUS_FILTERS.OPEN, from, to } = query;
-    const plan = await this.ensurePlan(department, user);
+    const plan = await this.ensurePlan(department);
     const today = startOfToday();
 
     const matchingBatchIds = this.db
@@ -316,7 +316,7 @@ export class ProductionPlansService {
     const actorIds = [
       ...new Set(
         [...batch.items, ...batch.materialItems].flatMap((item) =>
-          [item.completedBy, item.cancelledBy].filter((id): id is string => !!id),
+          [item.completedBy, item.cancelledBy, item.carriedOverBy].filter((id): id is string => !!id),
         ),
       ),
     ];
@@ -364,6 +364,7 @@ export class ProductionPlansService {
           cancelledAt: item.cancelledAt,
           cancelledByUser: item.cancelledBy ? (actorById.get(item.cancelledBy) ?? null) : null,
           carriedOverAt: item.carriedOverAt,
+          carriedOverByUser: item.carriedOverBy ? (actorById.get(item.carriedOverBy) ?? null) : null,
           notes: item.notes,
         };
       }),
@@ -386,6 +387,7 @@ export class ProductionPlansService {
           cancelledAt: item.cancelledAt,
           cancelledByUser: item.cancelledBy ? (actorById.get(item.cancelledBy) ?? null) : null,
           carriedOverAt: item.carriedOverAt,
+          carriedOverByUser: item.carriedOverBy ? (actorById.get(item.carriedOverBy) ?? null) : null,
           notes: item.notes,
         };
       }),
@@ -427,9 +429,9 @@ export class ProductionPlansService {
     }));
   }
 
-  public async getEligible(department: ProductionSubDepartment, contractId: string, user: User) {
+  public async getEligible(department: ProductionSubDepartment, contractId: string) {
     const contract = await this.requireActiveContract(contractId);
-    const plan = await this.ensurePlan(department, user);
+    const plan = await this.ensurePlan(department);
 
     const occupyingUnits = await this.db
       .select({ productUnitId: productionPlanItems.productUnitId })
@@ -534,7 +536,7 @@ export class ProductionPlansService {
     }
 
     const contract = await this.requireActiveContract(dto.contractId);
-    const plan = await this.ensurePlan(dto.department, user);
+    const plan = await this.ensurePlan(dto.department);
 
     return await this.db.transaction(async (tx) => {
       await this.assertUnitsEligible(tx, plan.id, dto.contractId, dto.unitIds);
@@ -723,7 +725,7 @@ export class ProductionPlansService {
           .set(
             fullyCompleted
               ? { completedQuantity, completedAt: now, completedBy: user.id }
-              : { completedQuantity, carriedOverAt: now },
+              : { completedQuantity, carriedOverAt: now, carriedOverBy: user.id },
           )
           .where(eq(productionPlanMaterialItems.id, item.id));
       }
@@ -731,7 +733,7 @@ export class ProductionPlansService {
       if (openUnits.length > 0) {
         await tx
           .update(productionPlanItems)
-          .set({ carriedOverAt: now })
+          .set({ carriedOverAt: now, carriedOverBy: user.id })
           .where(
             inArray(
               productionPlanItems.id,
@@ -886,7 +888,7 @@ export class ProductionPlansService {
     }
   }
 
-  private async ensurePlan(department: ProductionSubDepartment, user: User) {
+  private async ensurePlan(department: ProductionSubDepartment) {
     const existing = await this.db.query.productionPlans.findFirst({
       where: eq(productionPlans.productionSubDepartment, department),
     });
@@ -898,7 +900,6 @@ export class ProductionPlansService {
         .values({
           code: sql`DEFAULT`,
           productionSubDepartment: department,
-          createdBy: user.id,
         })
         .returning();
       return created;

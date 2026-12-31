@@ -25,16 +25,16 @@ export class ProductionPlansController {
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.READ_PRODUCTION_PLANS)
   @ApiBearerAuth()
-  getBoard(@Query() query: ProductionPlanBoardQueryDto, @RequestUser() user: User) {
-    return this.productionPlansService.getBoard(query, user);
+  getBoard(@Query() query: ProductionPlanBoardQueryDto) {
+    return this.productionPlansService.getBoard(query);
   }
 
   @Get('eligible')
   @UseGuards(PermissionGuard)
   @AllowedPermission(PERMISSIONS.ADD_PRODUCTION_PLAN_BATCH)
   @ApiBearerAuth()
-  getEligible(@Query() query: ProductionPlanEligibleQueryDto, @RequestUser() user: User) {
-    return this.productionPlansService.getEligible(query.department, query.contractId, user);
+  getEligible(@Query() query: ProductionPlanEligibleQueryDto) {
+    return this.productionPlansService.getEligible(query.department, query.contractId);
   }
 
   @Get('contracts')

@@ -14,20 +14,12 @@ import { productUnits } from './product-units';
 import { users } from './users';
 
 // One living production plan per production sub-department.
-export const productionPlans = pgTable(
-  'production_plans',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    code: text('code').unique().notNull(), // Format: PPL-00000001
-    productionSubDepartment: productionSubDepartmentEnum('production_sub_department').notNull().unique(),
-    notes: text('notes'),
-    createdAt,
-    createdBy: uuid('created_by')
-      .notNull()
-      .references(() => users.id),
-  },
-  (table) => [index('production_plans_created_by_idx').on(table.createdBy)],
-);
+export const productionPlans = pgTable('production_plans', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  code: text('code').unique().notNull(), // Format: PPL-00000001
+  productionSubDepartment: productionSubDepartmentEnum('production_sub_department').notNull().unique(),
+  notes: text('notes'),
+});
 
 export const productionPlanBatches = pgTable(
   'production_plan_batches',
@@ -105,6 +97,7 @@ export const productionPlanItems = pgTable(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user when cancelled from a production plan; null when not cancelled, on contract-review cascade, or on older cancelled rows
     carriedOverAt: timestamp('carried_over_at', { withTimezone: true }),
+    carriedOverBy: uuid('carried_over_by'), // @APP_CHECKED - Request user on carry-over; null when not carried over. Older carried-over rows may stay null
     notes: text('notes'),
   },
   (table) => [
@@ -133,6 +126,11 @@ export const productionPlanItems = pgTable(
       columns: [table.cancelledBy],
       foreignColumns: [users.id],
     }),
+    foreignKey({
+      name: 'ppi_carried_over_by_fk',
+      columns: [table.carriedOverBy],
+      foreignColumns: [users.id],
+    }),
     index('ppi_batch_id_idx').on(table.batchId),
     index('ppi_plan_id_idx').on(table.planId),
     index('ppi_product_unit_id_idx').on(table.productUnitId),
@@ -141,6 +139,7 @@ export const productionPlanItems = pgTable(
     index('ppi_cancelled_at_idx').on(table.cancelledAt),
     index('ppi_cancelled_by_idx').on(table.cancelledBy),
     index('ppi_carried_over_at_idx').on(table.carriedOverAt),
+    index('ppi_carried_over_by_idx').on(table.carriedOverBy),
     unique('ppi_batch_product_unit_unique').on(table.batchId, table.productUnitId),
     uniqueIndex('ppi_plan_unit_active_unique')
       .on(table.planId, table.productUnitId)
@@ -156,6 +155,7 @@ export const productionPlanItems = pgTable(
     // Actor cannot exist without its timestamp. Timestamp without actor is allowed for older rows and contract-review cascade.
     check('ppi_completed_by_requires_at', sql`${table.completedBy} IS NULL OR ${table.completedAt} IS NOT NULL`),
     check('ppi_cancelled_by_requires_at', sql`${table.cancelledBy} IS NULL OR ${table.cancelledAt} IS NOT NULL`),
+    check('ppi_carried_over_by_requires_at', sql`${table.carriedOverBy} IS NULL OR ${table.carriedOverAt} IS NOT NULL`),
   ],
 );
 
@@ -175,6 +175,7 @@ export const productionPlanMaterialItems = pgTable(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user when cancelled from a production plan; null when not cancelled, on contract-review cascade, or on older cancelled rows
     carriedOverAt: timestamp('carried_over_at', { withTimezone: true }),
+    carriedOverBy: uuid('carried_over_by'), // @APP_CHECKED - Request user on carry-over; null when not carried over. Older carried-over rows may stay null
     notes: text('notes'),
   },
   (table) => [
@@ -203,6 +204,11 @@ export const productionPlanMaterialItems = pgTable(
       columns: [table.cancelledBy],
       foreignColumns: [users.id],
     }),
+    foreignKey({
+      name: 'ppmi_carried_over_by_fk',
+      columns: [table.carriedOverBy],
+      foreignColumns: [users.id],
+    }),
     index('ppmi_batch_id_idx').on(table.batchId),
     index('ppmi_plan_id_idx').on(table.planId),
     index('ppmi_contract_item_id_idx').on(table.contractItemId),
@@ -211,6 +217,7 @@ export const productionPlanMaterialItems = pgTable(
     index('ppmi_cancelled_at_idx').on(table.cancelledAt),
     index('ppmi_cancelled_by_idx').on(table.cancelledBy),
     index('ppmi_carried_over_at_idx').on(table.carriedOverAt),
+    index('ppmi_carried_over_by_idx').on(table.carriedOverBy),
     unique('ppmi_batch_contract_item_unique').on(table.batchId, table.contractItemId),
     positiveQuantityCheck('ppmi_quantity_positive', table.quantity),
     nonNegativeNullableQuantityCheck('ppmi_completed_quantity_non_negative', table.completedQuantity),
@@ -231,6 +238,7 @@ export const productionPlanMaterialItems = pgTable(
     // Actor cannot exist without its timestamp. Timestamp without actor is allowed for older rows and contract-review cascade.
     check('ppmi_completed_by_requires_at', sql`${table.completedBy} IS NULL OR ${table.completedAt} IS NOT NULL`),
     check('ppmi_cancelled_by_requires_at', sql`${table.cancelledBy} IS NULL OR ${table.cancelledAt} IS NOT NULL`),
+    check('ppmi_carried_over_by_requires_at', sql`${table.carriedOverBy} IS NULL OR ${table.carriedOverAt} IS NOT NULL`),
   ],
 );
 
@@ -258,11 +266,7 @@ export const productionPlanItemNotes = pgTable(
 
 // ============================== RELATIONS ==============================
 
-export const productionPlansRelations = relations(productionPlans, ({ one, many }) => ({
-  createdBy: one(users, {
-    fields: [productionPlans.createdBy],
-    references: [users.id],
-  }),
+export const productionPlansRelations = relations(productionPlans, ({ many }) => ({
   batches: many(productionPlanBatches),
 }));
 
@@ -312,6 +316,11 @@ export const productionPlanItemsRelations = relations(productionPlanItems, ({ on
     references: [users.id],
     relationName: 'productionPlanItemCancelledBy',
   }),
+  carriedOverBy: one(users, {
+    fields: [productionPlanItems.carriedOverBy],
+    references: [users.id],
+    relationName: 'productionPlanItemCarriedOverBy',
+  }),
   notes: many(productionPlanItemNotes),
   inventoryTransactions: many(inventoryTransactions),
 }));
@@ -338,6 +347,11 @@ export const productionPlanMaterialItemsRelations = relations(productionPlanMate
     fields: [productionPlanMaterialItems.cancelledBy],
     references: [users.id],
     relationName: 'productionPlanMaterialItemCancelledBy',
+  }),
+  carriedOverBy: one(users, {
+    fields: [productionPlanMaterialItems.carriedOverBy],
+    references: [users.id],
+    relationName: 'productionPlanMaterialItemCarriedOverBy',
   }),
 }));
 
