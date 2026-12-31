@@ -1,0 +1,4 @@
+ALTER TABLE "production_plan_batches" ADD COLUMN "carried_over_from_batch_id" uuid;--> statement-breakpoint
+ALTER TABLE "production_plan_batches" ADD CONSTRAINT "ppb_carried_over_from_fk" FOREIGN KEY ("carried_over_from_batch_id") REFERENCES "public"."production_plan_batches"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ppb_carried_over_from_batch_id_idx" ON "production_plan_batches" USING btree ("carried_over_from_batch_id");--> statement-breakpoint
+ALTER TABLE "production_plan_batches" ADD CONSTRAINT "ppb_carried_over_from_not_self" CHECK ("production_plan_batches"."carried_over_from_batch_id" IS NULL OR "production_plan_batches"."carried_over_from_batch_id" <> "production_plan_batches"."id");

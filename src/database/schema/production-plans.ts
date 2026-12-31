@@ -34,6 +34,7 @@ export const productionPlanBatches = pgTable(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by'), // @APP_CHECKED - Request user on cancel; null when not cancelled
     cancellationReason: text('cancellation_reason'), // @APP_CHECKED - Required trimmed non-empty reason on cancel; null when not cancelled
+    carriedOverFromBatchId: uuid('carried_over_from_batch_id'), // @APP_CHECKED - Set only on carry-over; parent must be another batch on the same plan and contract. Null when created by Add batch. Older carry-over batches may stay null
     createdAt,
     createdBy: uuid('created_by').notNull(),
   },
@@ -58,17 +59,27 @@ export const productionPlanBatches = pgTable(
       columns: [table.createdBy],
       foreignColumns: [users.id],
     }),
+    foreignKey({
+      name: 'ppb_carried_over_from_fk',
+      columns: [table.carriedOverFromBatchId],
+      foreignColumns: [table.id],
+    }),
     index('ppb_plan_id_idx').on(table.planId),
     index('ppb_contract_id_idx').on(table.contractId),
     index('ppb_planned_delivery_date_idx').on(table.plannedDeliveryDate),
     index('ppb_cancelled_at_idx').on(table.cancelledAt),
     index('ppb_cancelled_by_idx').on(table.cancelledBy),
     index('ppb_created_by_idx').on(table.createdBy),
+    index('ppb_carried_over_from_batch_id_idx').on(table.carriedOverFromBatchId),
     unique('ppb_id_plan_id_unique').on(table.id, table.planId),
     uniqueIndex('ppb_plan_contract_batch_active_unique')
       .on(table.planId, table.contractId, table.batchNumber)
       .where(sql`${table.cancelledAt} IS NULL`),
     check('ppb_batch_number_positive', sql`${table.batchNumber} > 0`),
+    check(
+      'ppb_carried_over_from_not_self',
+      sql`${table.carriedOverFromBatchId} IS NULL OR ${table.carriedOverFromBatchId} <> ${table.id}`,
+    ),
     check(
       'ppb_cancel_pair',
       sql`(
@@ -288,6 +299,14 @@ export const productionPlanBatchesRelations = relations(productionPlanBatches, (
     fields: [productionPlanBatches.createdBy],
     references: [users.id],
     relationName: 'productionPlanBatchCreatedBy',
+  }),
+  carriedOverFromBatch: one(productionPlanBatches, {
+    fields: [productionPlanBatches.carriedOverFromBatchId],
+    references: [productionPlanBatches.id],
+    relationName: 'ppbCarryOver',
+  }),
+  carriedOverToBatches: many(productionPlanBatches, {
+    relationName: 'ppbCarryOver',
   }),
   items: many(productionPlanItems),
   materialItems: many(productionPlanMaterialItems),

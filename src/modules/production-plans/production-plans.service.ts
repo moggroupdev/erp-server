@@ -284,6 +284,7 @@ export class ProductionPlansService {
         },
         cancelledBy: { columns: USER_COLUMNS },
         createdBy: { columns: USER_COLUMNS },
+        carriedOverFromBatch: { columns: { id: true, batchNumber: true } },
         items: true,
         materialItems: true,
       },
@@ -349,6 +350,9 @@ export class ProductionPlansService {
       cancelledByUser: batch.cancelledBy,
       createdAt: batch.createdAt,
       createdByUser: batch.createdBy,
+      carriedOverFromBatch: batch.carriedOverFromBatch
+        ? { id: batch.carriedOverFromBatch.id, batchNumber: batch.carriedOverFromBatch.batchNumber }
+        : null,
       items: batch.items.map((item) => {
         const unit = unitById.get(item.productUnitId);
         const meta = unitMeta.get(item.productUnitId);
@@ -761,6 +765,7 @@ export class ProductionPlansService {
           batchNumber: Number(maxRow?.maxNumber ?? 0) + 1,
           plannedDeliveryDate: dto.plannedDeliveryDate ? new Date(dto.plannedDeliveryDate) : null,
           notes: dto.notes,
+          carriedOverFromBatchId: batch.id,
           createdBy: user.id,
         })
         .returning();
