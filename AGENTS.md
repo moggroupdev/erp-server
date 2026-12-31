@@ -31,6 +31,7 @@ NestJS + Drizzle (PostgreSQL) ERP backend. Follow existing patterns; keep change
 - **Default:** no redundancy. Prefer FKs + joins over duplicated codes, names, or IDs.
 - **Exception:** a denormalized column is allowed when it avoids a hot join on frequent reads (list/filter APIs). Keep these rare.
 - Mark RFP (Redundant For Performance columns) copies with `// @RFP_APP_CHECKED - …` and document in `src/database/docs/db-duplications.md`; sync/validation rules in `src/database/docs/application-logic.md`.
+- Mark composite-FK integrity copies with `// @COMPOSITE_FK_INTEGRITY_COPY - …` and document them in `src/database/docs/db-duplications.md`.
 - Mark cached/derived columns with `// @CACHING_APP_SYNCED - …`; document in both `src/database/docs/db-duplications.md` and `src/database/docs/application-logic.md`.
 - Mark point-in-time price/cost copies with `// @HISTORICAL_SNAPSHOT - …`; document in `src/database/docs/db-duplications.md`.
 - Mark service-validated columns with `// @APP_CHECKED - …`; document in `src/database/docs/application-logic.md`.
@@ -109,7 +110,7 @@ After a customers-related schema change: search schema for `customers.id` / `cus
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `README.md`                              | High-level business scope, managed domains, end-to-end workflow, and current data-model coverage.                                                  |
 | `src/database/docs/tables-summary.md`    | All schema tables — primary key, deleting behavior, audit columns, and human-readable code prefixes.                                               |
-| `src/database/docs/db-duplications.md`   | `@RFP_APP_CHECKED`, `@CACHING_APP_SYNCED`, and `@HISTORICAL_SNAPSHOT` column inventory.                                                            |
+| `src/database/docs/db-duplications.md`   | `@RFP_APP_CHECKED`, `@COMPOSITE_FK_INTEGRITY_COPY`, `@CACHING_APP_SYNCED`, and `@HISTORICAL_SNAPSHOT` column inventory.                            |
 | `src/database/docs/application-logic.md` | Business logic that is not handled in DB — caching sync, RFP sync, validations, workflow guards.                                                   |
 | `src/database/docs/audit-trail.md`       | Audit trail design — hybrid Nest GUCs + Postgres trigger, file map, query API, ops.                                                                |
 | `src/database/sql/triggers.sql`          | Low-level integrity (auto-generated `code` on INSERT) **and** audit emit infrastructure (`audit_emit` + attach loop). Not business workflow logic. |
@@ -134,6 +135,7 @@ After **every** change, update all affected docs in the **same** change — neve
 | New/changed FK, unique, or column involving `customers.id` / customer addresses | `CustomerMergeService` (see Schema → Customer merge service)                                                                                      |
 | New/changed `code` prefix or coded table                                        | `triggers.sql`                                                                                                                                    |
 | `@RFP_APP_CHECKED` redundant column, or `@CACHING_APP_SYNCED` derived column    | `db-duplications.md` and `application-logic.md`                                                                                                   |
+| `@COMPOSITE_FK_INTEGRITY_COPY` column                                           | `db-duplications.md` and `application-logic.md`                                                                                                   |
 | `@HISTORICAL_SNAPSHOT column`                                                   | `db-duplications.md`                                                                                                                              |
 | `@APP_CHECKED` column or validation rule                                        | `application-logic.md`                                                                                                                            |
 | New/changed domain, entity, or workflow step                                    | `README.md` (What the System Manages, business process, Current Scope as needed)                                                                  |

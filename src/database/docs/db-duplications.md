@@ -2,11 +2,12 @@
 
 Columns that duplicate data reachable elsewhere. Default is DRY — add only when the benefit outweighs sync cost.
 
-| Marker                 | Purpose                                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| `@RFP_APP_CHECKED`     | Redundant for performance — copy on insert for list/filter without hot joins; validated in service |
-| `@CACHING_APP_SYNCED`  | Live cache — app recomputes from child rows or events                                              |
-| `@HISTORICAL_SNAPSHOT` | Point-in-time value — frozen on insert (price/cost/assignment); master data may change later       |
+| Marker                          | Purpose                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@RFP_APP_CHECKED`              | Redundant for performance — copy on insert for list/filter without hot joins; validated in service           |
+| `@COMPOSITE_FK_INTEGRITY_COPY`  | Integrity copy on the child row so a composite FK can reject a mismatch with the parent                      |
+| `@CACHING_APP_SYNCED`           | Live cache — app recomputes from child rows or events                                                        |
+| `@HISTORICAL_SNAPSHOT`          | Point-in-time value — frozen on insert (price/cost/assignment); master data may change later                 |
 
 Schema format: `// @MARKER - brief rule`.
 
@@ -30,7 +31,7 @@ Sync/validation rules → `[application-logic.md](./application-logic.md)`.
 
 ---
 
-## Composite-FK integrity copies
+## @COMPOSITE_FK_INTEGRITY_COPY
 
 Not performance caches. The writer sets them from the parent row on insert. Composite foreign keys reject a mismatch, so the copy cannot drift.
 

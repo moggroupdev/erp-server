@@ -104,8 +104,8 @@ export const supplierQuotationItems = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     supplierQuotationId: uuid('supplier_quotation_id').notNull(),
     requestForQuotationItemId: uuid('request_for_quotation_item_id').notNull(),
-    requestForQuotationId: uuid('request_for_quotation_id').notNull(), // Composite-FK integrity copy of the quotation's and the RFQ line's request_for_quotation_id
-    materialCode: text('material_code').notNull(), // Composite-FK integrity copy of the RFQ line's material_code
+    requestForQuotationId: uuid('request_for_quotation_id').notNull(), // @COMPOSITE_FK_INTEGRITY_COPY - Must equal the quotation's and the RFQ line's request_for_quotation_id
+    materialCode: text('material_code').notNull(), // @COMPOSITE_FK_INTEGRITY_COPY - Must equal the RFQ line's material_code
     unitOfMeasurementSelected: materialUnitEnum('unit_of_measurement_selected').notNull(), // @APP_CHECKED - Must be the material's base unit or one of its conversions; may differ from the RFQ line
     unitPrice: numeric('unit_price').notNull(),
     notes: text('notes'),

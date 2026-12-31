@@ -90,7 +90,7 @@ export const productionPlanItems = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     batchId: uuid('batch_id').notNull(),
-    planId: uuid('plan_id').notNull(), // Composite-FK integrity copy of production_plan_batches.plan_id
+    planId: uuid('plan_id').notNull(), // @COMPOSITE_FK_INTEGRITY_COPY - Must equal production_plan_batches.plan_id for batch_id
     productUnitId: uuid('product_unit_id').notNull(), // @APP_CHECKED - Must belong to the batch contract; manufactured product; not cancelled
     completedAt: timestamp('completed_at', { withTimezone: true }),
     completedBy: uuid('completed_by'), // @APP_CHECKED - Request user when completing; null when not completed. Older completed rows may stay null
@@ -165,7 +165,7 @@ export const productionPlanMaterialItems = pgTable(
   {
     id: uuid('id').defaultRandom().primaryKey(),
     batchId: uuid('batch_id').notNull(),
-    planId: uuid('plan_id').notNull(), // Composite-FK integrity copy of production_plan_batches.plan_id
+    planId: uuid('plan_id').notNull(), // @COMPOSITE_FK_INTEGRITY_COPY - Must equal production_plan_batches.plan_id for batch_id
     contractItemId: uuid('contract_item_id').notNull(), // @APP_CHECKED - Must be an active material line on the batch contract; material_type = manufactured_material
     quantity: numeric('quantity').notNull(),
     completedQuantity: numeric('completed_quantity'), // @APP_CHECKED - Progress on this line; required when carried over; equals quantity when completed
